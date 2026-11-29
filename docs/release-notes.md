@@ -1,3 +1,26 @@
+# ClawTab 0.7.2
+
+ClawTab 0.7.2 covers all host and desktop changes since 0.7.1.
+
+## Message bar and approvals
+
+- Silence the message bar for 15 minutes, one hour, or the rest of today. It returns when the timer ends; the Mac menu icon shows the silence status.
+- Keep Claude approval cards stable while the countdown ticks, terminal output redraws, or a command wraps after resizing. A changed command still creates a new question.
+- Ignore clipped Claude approval menus until their choices are visible.
+- Recover Claude's idle state after an interruption instead of retaining stale activity.
+
+## Agent details and terminal controls
+
+- Show the current model and effort in session details and the tmux popup. Read Claude transcript paths containing worktrees, spaces, or punctuation, and retain OpenCode's selected provider/model and variant.
+- Keep Codex model selection working on rows beyond the first nine numbered shortcuts.
+- Preserve zoomed tmux panes when questions clear or when entering a window.
+- Print help for `cwt telegram send --help` without sending a message. Use `--` before literal message text that looks like a help flag.
+
+Existing job files need no migration. Web Remote and native mobile distributions follow their own pipelines; this release packages the host and optional desktop app.
+
+[Message guide](https://clawtab.cc/docs#messages) · [Full source comparison](https://github.com/tonisives/clawtab/compare/v0.7.1...v0.7.2)
+
+
 # ClawTab 0.7.1
 
 ## Copy a passage from a message
