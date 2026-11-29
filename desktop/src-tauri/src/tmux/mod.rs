@@ -12,7 +12,10 @@ pub use window_name::next_ct_window_name;
 mod group_session;
 pub use group_session::find_group_session;
 mod pane_lifecycle;
-pub(crate) use pane_lifecycle::poll_pane_process_state;
+pub(crate) use pane_lifecycle::{
+    capture_pane_on_activity, reconcile_pane_process_state, wait_for_pane_exit,
+    PANE_RECONCILE_INTERVAL,
+};
 pub use pane_lifecycle::{pane_process_state, retain_exited_pane, PaneProcessState};
 
 const AUTO_YES_MONITOR_BELL_ORIGINAL: &str = "@clawtab-auto-yes-monitor-bell-original";
@@ -922,7 +925,7 @@ pub fn capture_pane_reflowed(pane_id: &str, lines: u32) -> Result<String, String
 
 fn capture_pane_output(pane_id: &str, lines: u32, join: bool) -> Result<String, String> {
     let start = format!("-{}", lines);
-    let mut args = vec!["capture-pane", "-t", pane_id, "-p", "-e", "-S", &start];
+    let mut args = capture_pane_args(pane_id, &start).to_vec();
     if join {
         args.push("-J");
     }
@@ -935,6 +938,10 @@ fn capture_pane_output(pane_id: &str, lines: u32, join: bool) -> Result<String, 
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn capture_pane_args<'a>(pane_id: &'a str, start: &'a str) -> [&'a str; 7] {
+    ["capture-pane", "-t", pane_id, "-p", "-e", "-S", start]
 }
 
 /// Capture only recent scrollback, excluding the currently visible screen.

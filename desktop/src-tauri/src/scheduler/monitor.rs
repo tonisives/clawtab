@@ -1,9 +1,10 @@
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::config::jobs::{JobNotify, JobStatus, NotifyTarget};
 use crate::history::HistoryStore;
@@ -70,7 +71,6 @@ struct PollState {
     accumulated_log: String,
     stale_ticks: u32,
     idle_ticks: u32,
-    tick_counter: u32,
     source_saved: bool,
 }
 
@@ -102,24 +102,17 @@ pub async fn monitor_pane(params: MonitorParams) {
         accumulated_log: String::new(),
         stale_ticks: 0,
         idle_ticks: 0,
-        tick_counter: 0,
         source_saved,
     };
 
-    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let poller = spawn_exit_poller(&params.pane_id);
-
-    run_poll_loop(
+    let completion = monitor_until_exit(
         &params,
         use_telegram,
         working_message_id,
         started_at,
-        &poller.exited,
         &mut state,
     )
     .await;
-    poller.task.abort();
-    let completion = poller.completion.lock().expect("pane monitor finished");
     let exit_code = completion.exit_code();
 
     finalize_telegram(&params, use_telegram, working_message_id).await;
@@ -298,12 +291,6 @@ fn capture_trimmed(session: &str, pane_id: &str) -> String {
         .to_string()
 }
 
-struct ExitPoller {
-    exited: Arc<AtomicBool>,
-    completion: Arc<Mutex<Option<PaneCompletion>>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PaneCompletion {
     Exited(Option<i32>),
@@ -329,73 +316,111 @@ pub(super) fn pane_completion(
     }
 }
 
-fn spawn_exit_poller(pane_id: &str) -> ExitPoller {
-    let process_exited = Arc::new(AtomicBool::new(false));
-    let exit_flag = Arc::clone(&process_exited);
-    let completion = Arc::new(Mutex::new(None));
-    let observed_completion = Arc::clone(&completion);
-    let exit_pane = pane_id.to_string();
-    let task = tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            let completion = pane_completion(crate::tmux::poll_pane_process_state(&exit_pane));
-            if let Some(completion) = completion {
-                *observed_completion.lock() = Some(completion);
-                exit_flag.store(true, Ordering::Release);
-                break;
-            }
-        }
-    });
-    ExitPoller {
-        exited: process_exited,
-        completion,
-        task,
-    }
-}
-
-async fn run_poll_loop(
+async fn monitor_until_exit(
     params: &MonitorParams,
     use_telegram: bool,
     working_message_id: Option<i64>,
     started_at: std::time::Instant,
-    process_exited: &Arc<AtomicBool>,
     state: &mut PollState,
-) {
-    loop {
-        tokio::time::sleep(std::time::Duration::from_secs(POLL_INTERVAL_SECS)).await;
-        state.tick_counter += 1;
-        let Some(trimmed) = capture_or_break(params) else {
-            if process_exited.load(Ordering::Acquire) {
-                break;
+) -> PaneCompletion {
+    let pane = &params.pane_id;
+    let wait_for_exit = || crate::tmux::wait_for_pane_exit(pane);
+    let wait_for_output =
+        || crate::tmux::capture_pane_on_activity(pane, CAPTURE_LINES, POLL_INTERVAL_SECS);
+    let mut exit_event = std::pin::pin!(wait_for_exit());
+    let mut output_event = std::pin::pin!(wait_for_output());
+    let mut exit_events = true;
+    let mut output_events = true;
+
+    let mut reconcile_tick = monitor_interval(crate::tmux::PANE_RECONCILE_INTERVAL);
+    let mut log_tick = monitor_interval(Duration::from_secs(POLL_INTERVAL_SECS));
+    let mut working_tick = monitor_interval(Duration::from_secs(4 * POLL_INTERVAL_SECS));
+    let show_working = params.notify.working && use_telegram && params.telegram.is_some();
+    let mut changed_since_tick = false;
+
+    // The command can finish before the monitor attaches, especially on reattach.
+    let already_done = pane_completion(tmux::pane_process_state(pane));
+    let completion = if let Some(completion) = already_done {
+        completion
+    } else {
+        loop {
+            tokio::select! {
+                result = exit_event.as_mut(), if exit_events => {
+                    let completion = pane_completion(tmux::pane_process_state(pane));
+                    if let Some(completion) = completion {
+                        break completion;
+                    }
+                    if let Err(error) = result {
+                        exit_events = false;
+                        log::debug!("[{}] tmux exit events unavailable: {error}", params.run_id);
+                    } else {
+                        exit_event.set(wait_for_exit());
+                    }
+                }
+                result = output_event.as_mut(), if output_events => {
+                    match result {
+                        Ok(captured) => {
+                            output_event.set(wait_for_output());
+                            changed_since_tick |= record_capture(params, use_telegram, state, captured);
+                        }
+                        Err(error) => {
+                            output_events = false;
+                            log::debug!("[{}] tmux output events unavailable: {error}", params.run_id);
+                        }
+                    }
+                }
+                _ = reconcile_tick.tick() => {
+                    let completion = pane_completion(crate::tmux::reconcile_pane_process_state(pane));
+                    if let Some(completion) = completion {
+                        break completion;
+                    }
+                    // Take an occasional sample for output during listener handoff
+                    // or screen changes that do not emit an activity event.
+                    if output_events {
+                        if let Some(captured) = capture_or_break(params) {
+                            changed_since_tick |= record_capture(params, use_telegram, state, captured);
+                        }
+                    }
+                }
+                _ = log_tick.tick(), if !output_events || !state.pending_diff.is_empty() => {
+                    if !output_events {
+                        if let Some(captured) = capture_or_break(params) {
+                            changed_since_tick |= record_capture(params, use_telegram, state, captured);
+                        }
+                    }
+                    if !changed_since_tick {
+                        state.idle_ticks += 1;
+                        if params.notify.logs && use_telegram {
+                            maybe_flush_stale_pending(params, state).await;
+                        }
+                    }
+                    changed_since_tick = false;
+                    maybe_flush_idle_logs(params, use_telegram, state).await;
+                }
+                _ = working_tick.tick(), if show_working => {
+                    update_working_message(params, working_message_id, started_at).await;
+                }
             }
-            // A capture failure does not prove that the pane process exited.
-            continue;
-        };
-
-        if !state.source_saved {
-            state.source_saved = capture_notification_source(params, Some(&trimmed));
         }
+    };
 
-        maybe_update_working_message(
-            params,
-            use_telegram,
-            working_message_id,
-            started_at,
-            state.tick_counter,
-        )
-        .await;
-        handle_capture_diff(params, use_telegram, process_exited, state, trimmed).await;
-        maybe_flush_idle_logs(params, use_telegram, state).await;
-
-        if process_exited.load(Ordering::Acquire) {
-            break;
+    if completion != PaneCompletion::Closed {
+        if let Some(captured) = capture_or_break(params) {
+            record_capture(params, use_telegram, state, captured);
         }
     }
+    completion
+}
+
+fn monitor_interval(period: Duration) -> tokio::time::Interval {
+    let mut timer = tokio::time::interval_at(Instant::now() + period, period);
+    timer.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    timer
 }
 
 fn capture_or_break(params: &MonitorParams) -> Option<String> {
     match tmux::capture_pane(&params.tmux_session, &params.pane_id, CAPTURE_LINES) {
-        Ok(c) => Some(c.lines().collect::<Vec<_>>().join("\n").trim().to_string()),
+        Ok(c) => Some(c),
         Err(e) => {
             log::warn!(
                 "[{}] Failed to capture pane {}: {}",
@@ -408,16 +433,11 @@ fn capture_or_break(params: &MonitorParams) -> Option<String> {
     }
 }
 
-async fn maybe_update_working_message(
+async fn update_working_message(
     params: &MonitorParams,
-    use_telegram: bool,
     working_message_id: Option<i64>,
     started_at: std::time::Instant,
-    tick_counter: u32,
 ) {
-    if !params.notify.working || !use_telegram || !tick_counter.is_multiple_of(4) {
-        return;
-    }
     let Some(tg) = params.telegram.as_ref() else {
         return;
     };
@@ -437,25 +457,30 @@ async fn maybe_update_working_message(
     let _ = crate::telegram::send_chat_action(&tg.bot_token, tg.chat_id, "typing").await;
 }
 
-async fn handle_capture_diff(
+fn record_capture(
     params: &MonitorParams,
     use_telegram: bool,
-    process_exited: &Arc<AtomicBool>,
     state: &mut PollState,
-    trimmed: String,
-) {
-    if trimmed != state.last_content && !trimmed.is_empty() {
-        let new_content = diff_content(&state.last_content, &trimmed);
-        state.last_content = trimmed;
-        state.stale_ticks = 0;
-        update_idle_ticks_for_content(state, &new_content);
-        accumulate_and_push_log(params, state, &new_content, use_telegram);
-    } else if !process_exited.load(Ordering::Acquire) {
-        state.idle_ticks += 1;
-        if params.notify.logs && use_telegram {
-            maybe_flush_stale_pending(params, state).await;
-        }
+    captured: String,
+) -> bool {
+    let trimmed = captured
+        .lines()
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
+    if !state.source_saved {
+        state.source_saved = capture_notification_source(params, Some(&trimmed));
     }
+    if trimmed == state.last_content || trimmed.is_empty() {
+        return false;
+    }
+    let new_content = diff_content(&state.last_content, &trimmed);
+    state.last_content = trimmed;
+    state.stale_ticks = 0;
+    update_idle_ticks_for_content(state, &new_content);
+    accumulate_and_push_log(params, state, &new_content, use_telegram);
+    true
 }
 
 fn update_idle_ticks_for_content(state: &mut PollState, new_content: &str) {

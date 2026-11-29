@@ -50,8 +50,8 @@ impl Drop for OwnedPane {
 /// Opt-in: creates and removes one test shell alongside an explicitly selected pane.
 /// No daemon, agent, emulator, credentials, production history or policy state is used.
 #[tokio::test]
-#[ignore = "requires CLAWTAB_LIFECYCLE_TEST_PARENT_PANE and real local tmux"]
-async fn real_guarded_poller_survives_shell_startup_and_preserves_failed_exit() {
+#[ignore = "requires CLAWTAB_LIFECYCLE_TEST_PARENT_PANE and tmux event support"]
+async fn real_job_events_survive_shell_startup_and_preserve_failed_exit() {
     let policy = clawtab_protocol::JobPolicy::CrmSocialResearch;
     let manager = crate::resource_policy::ResourcePolicyManager::for_tests(Default::default());
     let mut lease = manager.try_acquire(policy).expect("in-memory test lease");
@@ -83,10 +83,12 @@ async fn real_guarded_poller_survives_shell_startup_and_preserves_failed_exit() 
     );
     assert!(pane.0.starts_with('%') && pane.0 != parent);
     tmux::retain_exited_pane(&pane.0).expect("retain exact test pane");
-    let poller = spawn_exit_poller(&pane.0);
-    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    let exit_pane = pane.0.clone();
+    let mut exit = tokio::spawn(async move { crate::tmux::wait_for_pane_exit(&exit_pane).await });
     assert!(
-        !poller.exited.load(Ordering::Acquire),
+        tokio::time::timeout(Duration::from_millis(250), &mut exit)
+            .await
+            .is_err(),
         "startup shell is still alive"
     );
     let rejected = manager
@@ -94,16 +96,37 @@ async fn real_guarded_poller_survives_shell_startup_and_preserves_failed_exit() 
         .err()
         .expect("second claim rejected during startup");
     assert!(rejected.message.contains("already running"));
-    tmux::send_keys_to_pane("", &pane.0, "/bin/sleep 1; exit 7").expect("run test command");
-    tokio::time::timeout(std::time::Duration::from_secs(6), async {
-        while !poller.exited.load(Ordering::Acquire) {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .expect("true process exit observed");
+    let output_pane = pane.0.clone();
+    let mut capture = tokio::spawn(async move {
+        crate::tmux::capture_pane_on_activity(&output_pane, CAPTURE_LINES, 1).await
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut capture)
+            .await
+            .is_err(),
+        "idle pane should not be captured"
+    );
+    tmux::send_keys_to_pane(
+        "",
+        &pane.0,
+        "printf 'first\\n'; /bin/sleep 0.1; printf 'second\\n'",
+    )
+    .expect("write burst to test pane");
+    let captured = tokio::time::timeout(Duration::from_secs(4), capture)
+        .await
+        .expect("output event observed")
+        .expect("capture task")
+        .expect("pane captured");
+    assert!(captured.contains("\nfirst\nsecond\n"), "{captured}");
+
+    tmux::send_keys_to_pane("", &pane.0, "exit 7").expect("exit test pane");
+    tokio::time::timeout(Duration::from_secs(4), exit)
+        .await
+        .expect("true process exit observed")
+        .expect("exit task")
+        .expect("pane exit event");
     assert_eq!(
-        *poller.completion.lock(),
+        pane_completion(tmux::pane_process_state(&pane.0)),
         Some(PaneCompletion::Exited(Some(7)))
     );
     assert_eq!(
@@ -120,7 +143,6 @@ async fn real_guarded_poller_survives_shell_startup_and_preserves_failed_exit() 
         .expect("lease held through collection")
         .message
         .contains("already running"));
-    poller.task.abort();
     drop(lease);
     assert!(manager
         .try_acquire(policy)

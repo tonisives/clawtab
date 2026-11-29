@@ -2,7 +2,10 @@
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
+
+pub(crate) const PANE_RECONCILE_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneProcessState {
@@ -29,12 +32,12 @@ pub fn pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
     read_inventory()?.state(pane_id)
 }
 
-// Share one server-wide listing among job monitors whose ticks overlap.
-pub(crate) fn poll_pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
+// All job monitors share this fallback. A new monitor and an exit event read fresh state.
+pub(crate) fn reconcile_pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
     static CACHE: Mutex<Option<(Instant, Result<PaneInventory, String>)>> = Mutex::new(None);
     let mut cache = CACHE.lock();
     if let Some((at, result)) = cache.as_ref() {
-        if at.elapsed() < Duration::from_secs(1) {
+        if at.elapsed() < PANE_RECONCILE_INTERVAL {
             return result.as_ref().map_err(Clone::clone)?.state(pane_id);
         }
     }
@@ -45,6 +48,51 @@ pub(crate) fn poll_pane_process_state(pane_id: &str) -> Result<PaneProcessState,
         .and_then(|inventory| inventory.state(pane_id));
     *cache = Some((Instant::now(), inventory));
     state
+}
+
+pub(crate) async fn wait_for_pane_exit(pane_id: &str) -> Result<(), String> {
+    wait_for_pane_event(pane_id, "pane-died", &[]).await?;
+    Ok(())
+}
+
+pub(crate) async fn capture_pane_on_activity(
+    pane_id: &str,
+    lines: u32,
+    delay: u64,
+) -> Result<String, String> {
+    let start = format!("-{lines}");
+    let delay = delay.to_string();
+    // The timer and capture run in the same tmux request. The timer coalesces
+    // redraws without launching a shell or capturing again for each write.
+    let mut after_event = vec![";", "run-shell", "-d", &delay, ";"];
+    after_event.extend(super::capture_pane_args(pane_id, &start));
+    wait_for_pane_event(pane_id, "pane-activity", &after_event).await
+}
+
+async fn wait_for_pane_event(
+    pane_id: &str,
+    event: &str,
+    after_event: &[&str],
+) -> Result<String, String> {
+    let valid_pane = pane_id
+        .strip_prefix('%')
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+    if !valid_pane {
+        return Err("Invalid tmux pane ID".into());
+    }
+    let filter = format!("#{{==:#{{pane}},{pane_id}}}");
+    let output = tokio::process::Command::new("tmux")
+        .args(["wait-for", "-E", "-F", &filter, event])
+        .args(after_event)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn read_inventory() -> Result<PaneInventory, String> {
