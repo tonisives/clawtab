@@ -1,4 +1,5 @@
 use super::*;
+use crate::nfn::store::TELEGRAM_CLOSE_RETRY_MS;
 
 fn remote_enabled(settings: &crate::config::settings::AppSettings, record: &NfnRecord) -> bool {
     if record
@@ -194,7 +195,15 @@ impl Service {
                 }
             }
         }
-        for mut record in self.store.deliveries_to_close().unwrap_or_default() {
+        let Some(config) = settings.telegram else {
+            return;
+        };
+        let timestamp = now();
+        for mut record in self
+            .store
+            .deliveries_to_close(timestamp)
+            .unwrap_or_default()
+        {
             if record.pending() && record.dismissed_at.is_none() && !record.ignored {
                 continue;
             }
@@ -208,12 +217,11 @@ impl Service {
                 let delivery = record.deliveries.get_mut(&key).unwrap();
                 if delivery.status != "sent"
                     && !(matches!(delivery.status.as_str(), "close_failed" | "closing")
-                        && now() - delivery.updated_at > 60_000)
+                        && timestamp.saturating_sub(delivery.updated_at) > TELEGRAM_CLOSE_RETRY_MS)
                 {
                     continue;
                 }
-                let (Some(config), Some(chat)) = (settings.telegram.clone(), delivery.target)
-                else {
+                let Some(chat) = delivery.target else {
                     continue;
                 };
                 let ids = delivery.external_ids.clone();
@@ -230,6 +238,7 @@ impl Service {
                     continue;
                 };
                 let record = record.clone();
+                let config = config.clone();
                 tokio::spawn(async move {
                     let mut result = Ok(());
                     for id in ids {

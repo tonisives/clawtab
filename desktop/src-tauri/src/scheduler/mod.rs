@@ -3,13 +3,13 @@ pub mod monitor;
 pub mod reattach;
 
 use parking_lot::Mutex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use chrono::{Duration, Local, NaiveDateTime};
 use cron::Schedule;
 
-use crate::config::jobs::{JobStatus, JobType, JobsConfig};
+use crate::config::jobs::{Job, JobStatus, JobType, JobsConfig};
 use crate::job_context::JobContext;
 use clawtab_protocol::CalendarSchedule;
 
@@ -25,10 +25,18 @@ pub async fn start(
     run_due_one_shots(&jobs_config, &ctx, &launching_once, Local::now());
 
     let mut last_check = Local::now();
+    let mut schedules = HashMap::new();
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         let now = Local::now();
-        run_due_jobs(&jobs_config, &ctx, &launching_once, last_check, now);
+        run_due_jobs(
+            &jobs_config,
+            &ctx,
+            &launching_once,
+            &mut schedules,
+            last_check,
+            now,
+        );
         run_hosted_queue(&jobs_config, &ctx);
         cleanup_stale_running(&jobs_config, &ctx, event_sink.as_ref());
         last_check = now;
@@ -151,10 +159,12 @@ fn run_due_jobs(
     jobs_config: &Arc<Mutex<JobsConfig>>,
     ctx: &JobContext,
     launching_once: &Arc<Mutex<HashSet<String>>>,
+    schedules: &mut HashMap<String, CachedSchedule>,
     last_check: chrono::DateTime<Local>,
     now: chrono::DateTime<Local>,
 ) {
     let jobs = jobs_config.lock().jobs.clone();
+    let mut recurring = HashSet::new();
     for job in &jobs {
         if !job.enabled || !job_is_scheduled(job) {
             continue;
@@ -170,7 +180,20 @@ fn run_due_jobs(
             }
             continue;
         }
-        match job_due_between(job, last_check, now) {
+        recurring.insert(job.slug.as_str());
+        let replacement = schedules
+            .get(&job.slug)
+            .is_none_or(|entry| !entry.matches(job));
+        if replacement {
+            schedules.insert(job.slug.clone(), CachedSchedule::new(job));
+        }
+        let Some(schedule) = schedules
+            .get(&job.slug)
+            .and_then(|entry| entry.schedule.as_ref())
+        else {
+            continue;
+        };
+        match schedule.due_between(last_check, now) {
             Ok(true) => {
                 let trigger = if job.schedule.is_some() {
                     "calendar"
@@ -186,6 +209,7 @@ fn run_due_jobs(
             }
         }
     }
+    schedules.retain(|slug, _| recurring.contains(slug.as_str()));
 }
 
 fn run_due_one_shots(
@@ -351,71 +375,144 @@ fn job_is_scheduled(job: &crate::config::jobs::Job) -> bool {
 }
 
 fn job_due_between(
-    job: &crate::config::jobs::Job,
+    job: &Job,
     since: chrono::DateTime<Local>,
     now: chrono::DateTime<Local>,
 ) -> Result<bool, String> {
     if let Some(schedule) = &job.run_once {
         return Ok(schedule.at > since && schedule.at <= now);
     }
-    if let Some(schedule) = &job.schedule {
-        return calendar_due_between(schedule, since.naive_local(), now.naive_local());
-    }
-
-    let schedules =
-        parse_cron(&job.cron).ok_or_else(|| format!("invalid cron expression '{}'", job.cron))?;
-    if let Some(zone) = &job.cron_timezone {
-        let zone = zone
-            .parse::<chrono_tz::Tz>()
-            .map_err(|_| format!("invalid cron timezone: {zone}"))?;
-        return Ok(has_missed_run(
-            &schedules,
-            since.with_timezone(&zone),
-            now.with_timezone(&zone),
-        ));
-    }
-    Ok(has_missed_run(&schedules, since, now))
+    RecurringSchedule::parse(job)?.due_between(since, now)
 }
 
+struct CachedSchedule {
+    cron: String,
+    zone: Option<String>,
+    calendar: Option<CalendarSchedule>,
+    schedule: Option<RecurringSchedule>,
+}
+
+impl CachedSchedule {
+    fn new(job: &Job) -> Self {
+        let schedule = RecurringSchedule::parse(job)
+            .map_err(|error| {
+                log::warn!("Invalid schedule for job '{}': {}", job.name, error);
+            })
+            .ok();
+        Self {
+            cron: job.cron.clone(),
+            zone: job.cron_timezone.clone(),
+            calendar: job.schedule.clone(),
+            schedule,
+        }
+    }
+
+    fn matches(&self, job: &Job) -> bool {
+        self.cron == job.cron && self.zone == job.cron_timezone && self.calendar == job.schedule
+    }
+}
+
+enum RecurringSchedule {
+    Cron(Vec<Schedule>, Option<chrono_tz::Tz>),
+    Calendar(CalendarRecurrence),
+}
+
+impl RecurringSchedule {
+    fn parse(job: &Job) -> Result<Self, String> {
+        if let Some(schedule) = &job.schedule {
+            return CalendarRecurrence::parse(schedule).map(Self::Calendar);
+        }
+        let schedules = parse_cron(&job.cron)
+            .ok_or_else(|| format!("invalid cron expression '{}'", job.cron))?;
+        let zone = job
+            .cron_timezone
+            .as_deref()
+            .map(|zone| {
+                zone.parse()
+                    .map_err(|_| format!("invalid cron timezone: {zone}"))
+            })
+            .transpose()?;
+        Ok(Self::Cron(schedules, zone))
+    }
+
+    fn due_between(
+        &self,
+        since: chrono::DateTime<Local>,
+        now: chrono::DateTime<Local>,
+    ) -> Result<bool, String> {
+        match self {
+            Self::Calendar(calendar) => {
+                calendar.due_between(since.naive_local(), now.naive_local())
+            }
+            Self::Cron(schedules, Some(zone)) => Ok(has_missed_run(
+                schedules,
+                since.with_timezone(zone),
+                now.with_timezone(zone),
+            )),
+            Self::Cron(schedules, None) => Ok(has_missed_run(schedules, since, now)),
+        }
+    }
+}
+
+#[cfg(test)]
 fn calendar_due_between(
     schedule: &CalendarSchedule,
     since: NaiveDateTime,
     now: NaiveDateTime,
 ) -> Result<bool, String> {
-    if now <= since {
-        return Ok(false);
-    }
-    Ok(next_calendar_occurrence(schedule, since)? <= now)
+    CalendarRecurrence::parse(schedule)?.due_between(since, now)
 }
 
 fn next_calendar_occurrence(
     schedule: &CalendarSchedule,
     after: NaiveDateTime,
 ) -> Result<NaiveDateTime, String> {
-    if schedule.repeat.every == 0 {
-        return Err("repeat.every must be at least 1".to_string());
-    }
+    CalendarRecurrence::parse(schedule)?.next_after(after)
+}
 
-    let start = parse_calendar_start(&schedule.start)?;
-    if after < start {
-        return Ok(start);
-    }
+struct CalendarRecurrence {
+    start: NaiveDateTime,
+    interval_seconds: i64,
+}
 
-    let interval = match schedule.repeat.unit {
-        clawtab_protocol::CalendarRepeatUnit::Week => {
-            Duration::weeks(i64::from(schedule.repeat.every))
+impl CalendarRecurrence {
+    fn parse(schedule: &CalendarSchedule) -> Result<Self, String> {
+        if schedule.repeat.every == 0 {
+            return Err("repeat.every must be at least 1".to_string());
         }
-    };
-    let interval_seconds = interval.num_seconds();
-    let elapsed_seconds = after.signed_duration_since(start).num_seconds();
-    let occurrence_index = elapsed_seconds / interval_seconds + 1;
-    let offset_seconds = interval_seconds
-        .checked_mul(occurrence_index)
-        .ok_or_else(|| "calendar schedule is outside the supported date range".to_string())?;
+        let start = parse_calendar_start(&schedule.start)?;
+        let interval = match schedule.repeat.unit {
+            clawtab_protocol::CalendarRepeatUnit::Week => {
+                Duration::weeks(i64::from(schedule.repeat.every))
+            }
+        };
+        Ok(Self {
+            start,
+            interval_seconds: interval.num_seconds(),
+        })
+    }
 
-    start
-        .checked_add_signed(Duration::seconds(offset_seconds))
-        .ok_or_else(|| "calendar schedule is outside the supported date range".to_string())
+    fn due_between(&self, since: NaiveDateTime, now: NaiveDateTime) -> Result<bool, String> {
+        if now <= since {
+            return Ok(false);
+        }
+        Ok(self.next_after(since)? <= now)
+    }
+
+    fn next_after(&self, after: NaiveDateTime) -> Result<NaiveDateTime, String> {
+        if after < self.start {
+            return Ok(self.start);
+        }
+        let elapsed_seconds = after.signed_duration_since(self.start).num_seconds();
+        let occurrence_index = elapsed_seconds / self.interval_seconds + 1;
+        let offset = self
+            .interval_seconds
+            .checked_mul(occurrence_index)
+            .and_then(Duration::try_seconds);
+        offset
+            .and_then(|offset| self.start.checked_add_signed(offset))
+            .ok_or_else(|| "calendar schedule is outside the supported date range".to_string())
+    }
 }
 
 fn parse_calendar_start(start: &str) -> Result<NaiveDateTime, String> {

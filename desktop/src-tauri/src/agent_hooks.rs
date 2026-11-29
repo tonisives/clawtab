@@ -179,7 +179,7 @@ impl HookEventV1 {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookPaneState {
     pub event: String,
     pub session_id: String,
@@ -319,13 +319,15 @@ impl HookRuntime {
         }
     }
 
-    pub fn bind_process_to_pane(
+    pub(crate) fn bind_process_to_pane(
         &self,
         pane_id: &str,
         pane_pid: &str,
         provider: ProcessProvider,
         snapshot: &ProcessSnapshot,
-    ) {
+        title: &str,
+        cwd: &str,
+    ) -> Option<String> {
         if provider == ProcessProvider::Hermes {
             let identity =
                 crate::agent_session::hermes::identity_for_pane(pane_pid, Some(snapshot));
@@ -338,33 +340,37 @@ impl HookRuntime {
             } else {
                 panes.remove(pane_id);
             }
-            return;
+            return None;
+        }
+        if provider == ProcessProvider::Codex {
+            let ids = match crate::agent_session::codex_thread_id_for_observed_title(
+                pane_pid, snapshot, title, cwd,
+            ) {
+                Some(id) => HashSet::from([id]),
+                None => {
+                    let candidate_pids = snapshot.process_tree_pids(pane_pid);
+                    self.sessions
+                        .lock()
+                        .values()
+                        .filter(|event| event.provider == provider && !event.ended)
+                        .filter(|event| {
+                            event.process_id.is_some_and(|pid| {
+                                let pid = pid.to_string();
+                                candidate_pids.contains(&pid)
+                                    && snapshot
+                                        .command_for_pid(&pid)
+                                        .is_some_and(|command| !command.contains("app-server"))
+                            })
+                        })
+                        .map(|event| event.session_id.clone())
+                        .collect()
+                }
+            };
+            let thread_id = ids.iter().next().filter(|_| ids.len() == 1).cloned();
+            self.codex_panes.lock().insert(pane_id.to_string(), ids);
+            return thread_id;
         }
         let candidate_pids = snapshot.process_tree_pids(pane_pid);
-        if provider == ProcessProvider::Codex {
-            let ids = match crate::agent_session::codex_thread_id_for_pane(pane_pid, Some(snapshot))
-            {
-                Some(id) => HashSet::from([id]),
-                None => self
-                    .sessions
-                    .lock()
-                    .values()
-                    .filter(|event| event.provider == provider && !event.ended)
-                    .filter(|event| {
-                        event.process_id.is_some_and(|pid| {
-                            let pid = pid.to_string();
-                            candidate_pids.contains(&pid)
-                                && snapshot
-                                    .command_for_pid(&pid)
-                                    .is_some_and(|command| !command.contains("app-server"))
-                        })
-                    })
-                    .map(|event| event.session_id.clone())
-                    .collect(),
-            };
-            self.codex_panes.lock().insert(pane_id.to_string(), ids);
-            return;
-        }
         let (changed, removed): (Vec<HookEventV1>, Vec<String>) = {
             let mut sessions = self.sessions.lock();
             let removed = stale_process_session_keys(&sessions, pane_id, provider, &candidate_pids);
@@ -393,6 +399,7 @@ impl HookRuntime {
         for event in changed {
             let _ = persist_session_event(&event);
         }
+        None
     }
 
     pub async fn notified(&self) {

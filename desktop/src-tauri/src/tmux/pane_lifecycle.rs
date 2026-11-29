@@ -1,5 +1,9 @@
 //! Process completion is not the same as a pane being idle or showing a shell.
 
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneProcessState {
     Running,
@@ -22,6 +26,28 @@ pub fn retain_exited_pane(pane_id: &str) -> Result<(), String> {
 
 /// Failed queries are unknown, not exits. Only a successful inventory proves absence.
 pub fn pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
+    read_inventory()?.state(pane_id)
+}
+
+// Share one server-wide listing among job monitors whose ticks overlap.
+pub(crate) fn poll_pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
+    static CACHE: Mutex<Option<(Instant, Result<PaneInventory, String>)>> = Mutex::new(None);
+    let mut cache = CACHE.lock();
+    if let Some((at, result)) = cache.as_ref() {
+        if at.elapsed() < Duration::from_secs(1) {
+            return result.as_ref().map_err(Clone::clone)?.state(pane_id);
+        }
+    }
+    let inventory = read_inventory();
+    let state = inventory
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|inventory| inventory.state(pane_id));
+    *cache = Some((Instant::now(), inventory));
+    state
+}
+
+fn read_inventory() -> Result<PaneInventory, String> {
     let output = super::run(
         &[
             "list-panes",
@@ -34,11 +60,13 @@ pub fn pane_process_state(pane_id: &str) -> Result<PaneProcessState, String> {
     .map_err(|_| "Guarded pane inventory unavailable".to_string())?;
     if !output.status.success() {
         if server_absent(&String::from_utf8_lossy(&output.stderr)) {
-            return Ok(PaneProcessState::Missing);
+            return Ok(PaneInventory::default());
         }
         return Err("Guarded pane inventory unavailable".into());
     }
-    parse_state(&String::from_utf8_lossy(&output.stdout), pane_id)
+    Ok(PaneInventory::parse(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 // tmux explicitly reports an absent server after a container restart. Other
@@ -51,36 +79,61 @@ fn server_absent(stderr: &str) -> bool {
     })
 }
 
-fn parse_state(inventory: &str, pane_id: &str) -> Result<PaneProcessState, String> {
-    let mut found = None;
-    for line in inventory.lines() {
-        let mut fields = line.split('|');
-        if fields.next() != Some(pane_id) {
-            continue;
-        }
-        let state = match (fields.next(), fields.next(), fields.next()) {
-            (Some("0"), Some(""), None) => PaneProcessState::Running,
-            (Some("1"), Some(""), None) => PaneProcessState::Exited(None),
-            (Some("1"), Some(code), None) => PaneProcessState::Exited(Some(
-                code.parse::<i32>()
+#[derive(Default)]
+struct PaneInventory(HashMap<String, Result<PaneProcessState, &'static str>>);
+
+impl PaneInventory {
+    fn parse(inventory: &str) -> Self {
+        let mut panes = HashMap::new();
+        for line in inventory.lines() {
+            let Some((pane, fields)) = line.split_once('|') else {
+                panes.insert(
+                    line.to_string(),
+                    Err("Invalid guarded pane lifecycle metadata"),
+                );
+                continue;
+            };
+            let mut fields = fields.split('|');
+            let state = match (fields.next(), fields.next(), fields.next()) {
+                (Some("0"), Some(""), None) => Ok(PaneProcessState::Running),
+                (Some("1"), Some(""), None) => Ok(PaneProcessState::Exited(None)),
+                (Some("1"), Some(code), None) => code
+                    .parse::<i32>()
                     .ok()
                     .filter(|code| (0..=255).contains(code))
-                    .ok_or("Invalid guarded pane exit status")?,
-            )),
-            _ => return Err("Invalid guarded pane lifecycle metadata".into()),
-        };
-        // Grouped tmux sessions can list the same pane more than once.
-        if found.is_some_and(|previous| previous != state) {
-            return Err("Inconsistent guarded pane lifecycle metadata".into());
+                    .map(|code| PaneProcessState::Exited(Some(code)))
+                    .ok_or("Invalid guarded pane exit status"),
+                _ => Err("Invalid guarded pane lifecycle metadata"),
+            };
+            // Grouped tmux sessions can list the same pane more than once.
+            panes
+                .entry(pane.to_string())
+                .and_modify(|previous| {
+                    if *previous != state {
+                        *previous = Err("Inconsistent guarded pane lifecycle metadata");
+                    }
+                })
+                .or_insert(state);
         }
-        found = Some(state);
+        Self(panes)
     }
-    Ok(found.unwrap_or(PaneProcessState::Missing))
+
+    fn state(&self, pane_id: &str) -> Result<PaneProcessState, String> {
+        self.0
+            .get(pane_id)
+            .copied()
+            .unwrap_or(Ok(PaneProcessState::Missing))
+            .map_err(str::to_string)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_state(inventory: &str, pane_id: &str) -> Result<PaneProcessState, String> {
+        PaneInventory::parse(inventory).state(pane_id)
+    }
 
     #[test]
     fn stopped_server_means_sessions_are_gone() {

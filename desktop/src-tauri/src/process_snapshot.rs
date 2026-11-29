@@ -39,7 +39,7 @@ fn detect_processes(
     let pane_lines = stdout.lines().count();
     trace_panes(&stdout, pane_lines);
 
-    let process_snapshot = crate::agent_session::ProcessSnapshot::capture();
+    let process_snapshot = crate::agent_session::ProcessSnapshot::recent();
     let settings = crate::config::settings::AppSettings::load();
     let running_panes = collect_running_panes(jobs_config, job_status);
     let slug_to_group = collect_slug_to_group(jobs_config);
@@ -91,6 +91,7 @@ fn detect_processes(
             .unwrap_or(crate::agent_session::ProcessProvider::Shell);
         let (group, job) = resolve_group_job(&row, &running_panes, &slug_to_group, &match_entries);
         let mut process = build_remote(&row, provider, group, job, &process_snapshot, &settings);
+        process.execution_id = Some(info.execution_id.clone());
         apply_managed_fallbacks(&mut process, &info);
         results.push(process);
     }
@@ -111,6 +112,7 @@ fn managed_row<'a>(info: &'a crate::managed::SessionInfo, pid: &'a str) -> Proce
         session: "",
         window: &info.id,
         pane_pid: pid,
+        execution_option: None,
         pane_title: info.launch.metadata.get("title").cloned(),
         display_name: info
             .launch
@@ -174,7 +176,7 @@ fn list_panes() -> Option<String> {
         "tmux",
         &[
             "list-panes", "-a", "-F",
-            "#{pane_id}|CT|#{pane_current_command}|CT|#{pane_current_path}|CT|#{session_name}|CT|#{window_name}|CT|#{pane_pid}|CT|#{window_id}|CT|#{pane_title}|CT|#{@clawtab-slug}|CT|#{@clawtab-display-name}",
+            "#{pane_id}|CT|#{pane_current_command}|CT|#{pane_current_path}|CT|#{session_name}|CT|#{window_name}|CT|#{pane_pid}|CT|#{@clawtab-execution}|CT|#{pane_title}|CT|#{@clawtab-slug}|CT|#{@clawtab-display-name}",
         ],
         "process_snapshot::list_panes",
     );
@@ -249,6 +251,7 @@ struct ProcessRow<'a> {
     session: &'a str,
     window: &'a str,
     pane_pid: &'a str,
+    execution_option: Option<&'a str>,
     pane_slug_tag: Option<String>,
     pane_title: Option<String>,
     display_name: Option<String>,
@@ -273,6 +276,7 @@ fn parse_row(line: &str) -> Option<ProcessRow<'_>> {
         session: parts[3],
         window: parts[4],
         pane_pid: parts[5],
+        execution_option: Some(parts[6]),
         pane_title: normalize_optional_text(parts[7].to_string()),
         display_name: parts
             .get(9)
@@ -385,11 +389,14 @@ fn build_remote(
         } else {
             clawtab_protocol::TerminalBackend::Tmux
         },
-        execution_id: crate::host::execution_id(
-            row.pane_id,
-            row.pane_pid,
-            session_info.session_id.as_deref(),
-        ),
+        execution_id: row.execution_option.and_then(|saved| {
+            crate::host::tmux_execution_id(
+                row.pane_id,
+                row.pane_pid,
+                session_info.session_id.as_deref(),
+                saved,
+            )
+        }),
         pane_id: row.pane_id.to_string(),
         cwd: row.cwd.to_string(),
         display_name: row

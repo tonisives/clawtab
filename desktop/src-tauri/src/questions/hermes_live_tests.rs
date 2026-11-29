@@ -40,6 +40,8 @@ fn processes(hooks: &HookRuntime) -> Vec<DetectedAgent> {
         &Arc::new(Mutex::new(HashMap::new())),
         hooks,
         &ProcessSnapshot::capture(),
+        &HashSet::new(),
+        &mut HashMap::new(),
     )
     .processes
 }

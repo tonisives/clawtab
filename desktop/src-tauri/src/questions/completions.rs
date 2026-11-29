@@ -11,6 +11,16 @@ pub(super) struct ProcessIdentity {
     started_at: Option<i64>,
 }
 
+#[cfg(test)]
+impl ProcessIdentity {
+    pub(super) fn for_tests(pid: &str) -> Self {
+        Self {
+            pid: pid.into(),
+            started_at: Some(1),
+        }
+    }
+}
+
 pub(super) fn process_identity(
     pane_pid: &str,
     snapshot: &ProcessSnapshot,

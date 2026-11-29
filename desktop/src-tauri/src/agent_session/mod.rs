@@ -15,8 +15,8 @@ pub(crate) use output::{session_announcement, session_from_output};
 
 pub use identities::{agent_identities, AgentIdentity};
 
-pub(crate) use codex::session_activity_for_pane as codex_session_activity_for_pane;
-pub(crate) use codex::thread_id_for_pane as codex_thread_id_for_pane;
+pub(crate) use codex::session_activity_for_thread as codex_session_activity_for_thread;
+pub(crate) use codex::thread_id_for_observed_title as codex_thread_id_for_observed_title;
 pub(crate) use codex::title_matches as codex_title_matches;
 
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,23 @@ pub struct ProcessSnapshot {
 }
 
 impl ProcessSnapshot {
+    pub(crate) fn recent() -> std::sync::Arc<Self> {
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        static CACHE: parking_lot::Mutex<Option<(Instant, Arc<ProcessSnapshot>)>> =
+            parking_lot::Mutex::new(None);
+        let mut cache = CACHE.lock();
+        if let Some((at, snapshot)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(5) {
+                return Arc::clone(snapshot);
+            }
+        }
+        let snapshot = Arc::new(Self::capture());
+        *cache = Some((Instant::now(), Arc::clone(&snapshot)));
+        snapshot
+    }
+
     fn add_managed(&mut self) {
         for info in crate::managed::list()
             .unwrap_or_default()

@@ -50,6 +50,7 @@ struct CachedThreadId {
     checked_at: Instant,
     process_start_epoch: Option<i64>,
     thread_id: Option<String>,
+    misses: u32,
 }
 
 fn history_cache() -> &'static Mutex<HashMap<PathBuf, CachedHistory>> {
@@ -147,13 +148,8 @@ fn resolve_session_info_with_details(
     info
 }
 
-pub(crate) fn session_activity_for_pane(
-    pane_pid: &str,
-    snapshot: &ProcessSnapshot,
-) -> Option<SessionActivity> {
-    let thread_id = thread_id_for_pane(pane_pid, Some(snapshot))?;
-    let thread = read_codex_thread(&thread_id)?;
-    let path = PathBuf::from(thread.rollout_path?);
+pub(crate) fn session_activity_for_thread(thread_id: &str) -> Option<SessionActivity> {
+    let path = rollout_path(thread_id)?;
     Some(SessionActivity {
         last_action_at_ms: read_last_action_at(&path).and_then(|time| u64::try_from(time).ok()),
         file_size_bytes: session_file_size(&path),
@@ -171,6 +167,23 @@ pub(crate) fn thread_id_for_pane(
     pane_pid: &str,
     snapshot: Option<&ProcessSnapshot>,
 ) -> Option<String> {
+    resolve_thread_id(pane_pid, snapshot, None)
+}
+
+pub(crate) fn thread_id_for_observed_title(
+    pane_pid: &str,
+    snapshot: &ProcessSnapshot,
+    title: &str,
+    cwd: &str,
+) -> Option<String> {
+    resolve_thread_id(pane_pid, Some(snapshot), Some((title, cwd)))
+}
+
+fn resolve_thread_id(
+    pane_pid: &str,
+    snapshot: Option<&ProcessSnapshot>,
+    observed_title: Option<(&str, &str)>,
+) -> Option<String> {
     let codex_pid = if is_codex_process_with_snapshot(pane_pid, snapshot) {
         pane_pid.to_string()
     } else {
@@ -182,8 +195,14 @@ pub(crate) fn thread_id_for_pane(
     // Daemon-backed TUIs have no thread IDs in their process logs. Match the
     // displayed session only when both its exact name and directory are unique.
     // Check this first: a shared server can itself descend from another TUI.
-    thread_id_from_pane_title(pane_pid)
-        .or_else(|| cached_codex_thread_id_by_pid(&codex_pid, process_start_epoch))
+    let thread_id = match observed_title {
+        Some((title, cwd)) => {
+            let command = snapshot.and_then(|snapshot| snapshot.command_for_pid(&codex_pid));
+            cached_thread_for_title(title, cwd, command)
+        }
+        None => session_from_pane_title(pane_pid).and_then(|session| session.thread_id),
+    };
+    thread_id.or_else(|| cached_codex_thread_id_by_pid(&codex_pid, process_start_epoch))
 }
 
 #[derive(Default)]
@@ -198,8 +217,32 @@ struct PaneTitleSession {
     thread_id: Option<String>,
 }
 
-fn thread_id_from_pane_title(pane_pid: &str) -> Option<String> {
-    session_from_pane_title(pane_pid)?.thread_id
+fn cached_thread_for_title(title: &str, cwd: &str, command: Option<&str>) -> Option<String> {
+    type TitleKey = (PathBuf, String, String, Option<String>);
+    type TitleCache = HashMap<TitleKey, (Instant, Option<String>)>;
+    static CACHE: OnceLock<Mutex<TitleCache>> = OnceLock::new();
+    let name = session_name_from_title(title)?;
+    let db_path = latest_codex_sqlite("state_")?;
+    let resumed = command.and_then(resume_argument).map(str::to_string);
+    let key = (db_path, name.to_string(), cwd.to_string(), resumed);
+    let mut cache = CACHE.get_or_init(Default::default).lock();
+    if let Some((at, thread_id)) = cache.get(&key) {
+        if at.elapsed() < Duration::from_secs(2) {
+            return thread_id.clone();
+        }
+    }
+    let conn = Connection::open_with_flags(&key.0, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.busy_timeout(Duration::from_millis(50)).ok()?;
+    let thread_id = session_for_title(&conn, title, cwd)
+        .or_else(|| session_for_resumed_title(&conn, title, command?))
+        .and_then(|session| session.thread_id);
+    insert_bounded(
+        &mut cache,
+        key,
+        (Instant::now(), thread_id.clone()),
+        SESSION_CACHE_MAX_ENTRIES,
+    );
+    thread_id
 }
 
 fn session_from_pane_title(pane_pid: &str) -> Option<PaneTitleSession> {
@@ -233,12 +276,15 @@ fn read_pane_title_sessions() -> Option<HashMap<String, PaneTitleSession>> {
         .ok();
     let output = output.filter(|output| output.status.success());
     let stdout = output.map(|output| output.stdout).unwrap_or_default();
-    let snapshot = ProcessSnapshot::capture();
+    let snapshot = ProcessSnapshot::recent();
     for line in String::from_utf8_lossy(&stdout).lines() {
         let mut parts = line.splitn(3, '\t');
         let (Some(pid), Some(cwd), Some(title)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
         };
+        if sessions.contains_key(pid) {
+            continue;
+        }
         let session = session_for_title(&conn, title, cwd).or_else(|| {
             let codex_pid = if is_codex_process_with_snapshot(pid, Some(&snapshot)) {
                 pid.to_string()
@@ -298,8 +344,7 @@ fn session_for_resumed_title(
     command: &str,
 ) -> Option<PaneTitleSession> {
     let name = session_name_from_title(title)?;
-    let words: Vec<_> = command.split_whitespace().collect();
-    let id = words.windows(2).find(|pair| pair[0] == "resume")?[1];
+    let id = resume_argument(command)?;
     uuid::Uuid::parse_str(id).ok()?;
     // A resumed TUI can run outside the conversation's original directory.
     // Its explicit ID must still agree with the currently displayed name.
@@ -317,10 +362,18 @@ fn session_for_resumed_title(
     })
 }
 
+fn resume_argument(command: &str) -> Option<&str> {
+    let mut words = command.split_whitespace();
+    words.find(|word| *word == "resume")?;
+    words.next()
+}
+
 fn session_for_title(conn: &Connection, title: &str, cwd: &str) -> Option<PaneTitleSession> {
     let name = session_name_from_title(title)?;
     let mut query = conn
-        .prepare("select id from threads where name = ?1 and cwd = ?2 and archived = 0 limit 2")
+        .prepare_cached(
+            "select id from threads where name = ?1 and cwd = ?2 and archived = 0 limit 2",
+        )
         .ok()?;
     let mut rows = query.query(params![name, cwd]).ok()?;
     let id: String = rows.next().ok()??.get(0).ok()?;
@@ -398,7 +451,8 @@ fn latest_codex_sqlite(prefix: &str) -> Option<PathBuf> {
 
 fn find_codex_thread_id_by_pid(pid: &str, process_start_epoch: Option<i64>) -> Option<String> {
     let db_path = latest_codex_sqlite("logs_")?;
-    let conn = Connection::open(db_path).ok()?;
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    conn.busy_timeout(Duration::from_millis(50)).ok()?;
     let process_uuid = format!("pid:{}:%", pid);
     match process_start_epoch {
         Some(start_epoch) => conn
@@ -430,21 +484,28 @@ fn find_codex_thread_id_by_pid(pid: &str, process_start_epoch: Option<i64>) -> O
 
 fn cached_codex_thread_id_by_pid(pid: &str, process_start_epoch: Option<i64>) -> Option<String> {
     const THREAD_ID_HIT_CACHE_TTL: Duration = Duration::from_secs(300);
-    const THREAD_ID_MISS_CACHE_TTL: Duration = Duration::from_secs(2);
 
     let mut cache = thread_id_cache().lock();
-    if let Some(cached) = cache.get(pid) {
+    let previous = cache
+        .get(pid)
+        .filter(|entry| entry.process_start_epoch == process_start_epoch);
+    if let Some(cached) = previous {
         let ttl = if cached.thread_id.is_some() {
             THREAD_ID_HIT_CACHE_TTL
         } else {
-            THREAD_ID_MISS_CACHE_TTL
+            Duration::from_secs(2_u64.pow(cached.misses.min(5)).min(30))
         };
-        if cached.process_start_epoch == process_start_epoch && cached.checked_at.elapsed() < ttl {
+        if cached.checked_at.elapsed() < ttl {
             return cached.thread_id.clone();
         }
     }
 
     let thread_id = find_codex_thread_id_by_pid(pid, process_start_epoch);
+    let misses = if thread_id.is_none() {
+        previous.map_or(1, |entry| entry.misses.saturating_add(1))
+    } else {
+        0
+    };
     insert_bounded(
         &mut cache,
         pid.to_string(),
@@ -452,6 +513,7 @@ fn cached_codex_thread_id_by_pid(pid: &str, process_start_epoch: Option<i64>) ->
             checked_at: Instant::now(),
             process_start_epoch,
             thread_id: thread_id.clone(),
+            misses,
         },
         SESSION_CACHE_MAX_ENTRIES,
     );
@@ -459,10 +521,24 @@ fn cached_codex_thread_id_by_pid(pid: &str, process_start_epoch: Option<i64>) ->
 }
 
 pub(super) fn rollout_path(thread_id: &str) -> Option<PathBuf> {
-    read_codex_thread(thread_id)?.rollout_path.map(PathBuf::from)
+    let conn = open_state_db()?;
+    conn.query_row(
+        "select rollout_path from threads where id = ?1",
+        [thread_id],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .flatten()
+    .map(PathBuf::from)
 }
 
 fn read_codex_thread(thread_id: &str) -> Option<CodexThreadInfo> {
+    read_codex_thread_from_db(&open_state_db()?, thread_id)
+}
+
+fn open_state_db() -> Option<Connection> {
     let db_path = latest_codex_sqlite("state_")?;
     let conn = Connection::open_with_flags(
         db_path,
@@ -470,7 +546,7 @@ fn read_codex_thread(thread_id: &str) -> Option<CodexThreadInfo> {
     )
     .ok()?;
     conn.busy_timeout(Duration::from_millis(50)).ok()?;
-    read_codex_thread_from_db(&conn, thread_id)
+    Some(conn)
 }
 
 fn read_codex_thread_from_db(conn: &Connection, thread_id: &str) -> Option<CodexThreadInfo> {

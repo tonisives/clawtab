@@ -338,7 +338,7 @@ fn spawn_exit_poller(pane_id: &str) -> ExitPoller {
     let task = tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            let completion = pane_completion(tmux::pane_process_state(&exit_pane));
+            let completion = pane_completion(crate::tmux::poll_pane_process_state(&exit_pane));
             if let Some(completion) = completion {
                 *observed_completion.lock() = Some(completion);
                 exit_flag.store(true, Ordering::Release);

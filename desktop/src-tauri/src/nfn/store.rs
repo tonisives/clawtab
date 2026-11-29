@@ -18,6 +18,8 @@ fn merge_preview_data(target: &mut serde_json::Value, patch: serde_json::Value) 
 // Delivery updates and automatic superseding are not human interactions.
 const HISTORY_ORDER: &str = "MAX(COALESCE(json_extract(record,'$.dismissed_at'),0), COALESCE(json_extract(record,'$.response.responded_at'),0)) DESC, created_at DESC, id";
 
+pub(super) const TELEGRAM_CLOSE_RETRY_MS: i64 = 60_000;
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -50,6 +52,7 @@ impl Store {
             conn: Mutex::new(conn),
         };
         store.recover_outreach_drafts()?;
+        store.initialize_telegram_closures()?;
         // An interrupted dispatch is never replayed into an agent after restart.
         for mut record in store.list_where("status = 'delivering'", 0, 10000)? {
             record.status = "cancelled".into();
@@ -60,6 +63,60 @@ impl Store {
         }
         store.conn.lock().execute("DELETE FROM notifications WHERE status NOT IN ('pending', 'delivering', 'scheduled') AND updated_at < ?1", [now() - 30 * 86400000]).map_err(|e| e.to_string())?;
         Ok(store)
+    }
+
+    fn initialize_telegram_closures(&self) -> Result<(), String> {
+        let mut conn = self.conn.lock();
+        let transaction = conn.transaction().map_err(|error| error.to_string())?;
+        // Triggers cover full record writes, delivery updates and old clients.
+        transaction.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS nfn_telegram_closures (
+                notification_id TEXT PRIMARY KEY, due_at INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS nfn_telegram_closures_due ON nfn_telegram_closures(due_at);
+             CREATE VIEW IF NOT EXISTS nfn_telegram_closure_times AS
+                SELECT id AS notification_id, (
+                    SELECT MIN(CASE json_extract(value,'$.status')
+                        WHEN 'sent' THEN 0
+                        ELSE COALESCE(json_extract(value,'$.updated_at'),0) + {TELEGRAM_CLOSE_RETRY_MS} + 1 END)
+                    FROM json_each(record,'$.deliveries')
+                    WHERE substr(key,1,9)='telegram:'
+                      AND json_extract(value,'$.status') IN ('sent','closing','close_failed')
+                      AND json_extract(value,'$.target') IS NOT NULL
+                ) AS due_at FROM notifications
+                WHERE status NOT IN ('pending','delivering')
+                   OR json_extract(record,'$.dismissed_at') IS NOT NULL
+                   OR json_extract(record,'$.ignored')=1;
+             CREATE TRIGGER IF NOT EXISTS nfn_telegram_closure_insert AFTER INSERT ON notifications
+             BEGIN
+                INSERT INTO nfn_telegram_closures(notification_id,due_at)
+                    SELECT notification_id,due_at FROM nfn_telegram_closure_times
+                    WHERE notification_id=NEW.id AND due_at IS NOT NULL;
+             END;
+             CREATE TRIGGER IF NOT EXISTS nfn_telegram_closure_update AFTER UPDATE OF status, record ON notifications
+             BEGIN
+                DELETE FROM nfn_telegram_closures WHERE notification_id=NEW.id;
+                INSERT INTO nfn_telegram_closures(notification_id,due_at)
+                    SELECT notification_id,due_at FROM nfn_telegram_closure_times
+                    WHERE notification_id=NEW.id AND due_at IS NOT NULL;
+             END;
+             CREATE TRIGGER IF NOT EXISTS nfn_telegram_closure_delete AFTER DELETE ON notifications
+             BEGIN
+                DELETE FROM nfn_telegram_closures WHERE notification_id=OLD.id;
+             END;"
+        )).map_err(|error| error.to_string())?;
+        let first = transaction
+            .execute(
+                "INSERT OR IGNORE INTO nfn_migrations VALUES ('telegram-closures')",
+                [],
+            )
+            .map_err(|error| error.to_string())?;
+        if first == 1 {
+            transaction.execute(
+                "INSERT INTO nfn_telegram_closures(notification_id,due_at)
+                 SELECT notification_id,due_at FROM nfn_telegram_closure_times WHERE due_at IS NOT NULL", [],
+            ).map_err(|error| error.to_string())?;
+        }
+        transaction.commit().map_err(|error| error.to_string())
     }
 
     fn recover_outreach_drafts(&self) -> Result<(), String> {
@@ -111,12 +168,21 @@ impl Store {
         limit: usize,
         order: &str,
     ) -> Result<Vec<NfnRecord>, String> {
+        self.query_records(
+            &format!("SELECT record FROM notifications WHERE {clause} ORDER BY {order} LIMIT ?1 OFFSET ?2"),
+            params![limit as i64, offset as i64],
+        )
+    }
+
+    fn query_records(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<NfnRecord>, String> {
         let conn = self.conn.lock();
-        let mut statement = conn.prepare(&format!("SELECT record FROM notifications WHERE {clause} ORDER BY {order} LIMIT ?1 OFFSET ?2")).map_err(|e| e.to_string())?;
+        let mut statement = conn.prepare_cached(sql).map_err(|e| e.to_string())?;
         let rows = statement
-            .query_map(params![limit as i64, offset as i64], |row| {
-                row.get::<_, String>(0)
-            })
+            .query_map(params, |row| row.get::<_, String>(0))
             .map_err(|e| e.to_string())?;
         rows.map(|row| {
             serde_json::from_str(&row.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
@@ -218,13 +284,12 @@ impl Store {
         .collect()
     }
 
-    pub fn deliveries_to_close(&self) -> Result<Vec<NfnRecord>, String> {
-        self.list_where(
-            "(status NOT IN ('pending','delivering') OR json_extract(record,'$.dismissed_at') IS NOT NULL OR json_extract(record,'$.ignored')=1)
-             AND EXISTS (SELECT 1 FROM json_each(record,'$.deliveries')
-                WHERE key LIKE 'telegram:%' AND json_extract(value,'$.status') IN ('sent','closing','close_failed'))",
-            0,
-            2000,
+    pub fn deliveries_to_close(&self, timestamp: i64) -> Result<Vec<NfnRecord>, String> {
+        self.query_records(
+            "SELECT n.record FROM nfn_telegram_closures c
+             JOIN notifications n ON n.id=c.notification_id
+             WHERE c.due_at<=?1 ORDER BY n.created_at DESC,n.id LIMIT 2000",
+            [timestamp],
         )
     }
 
@@ -1495,8 +1560,57 @@ mod tests {
             .unwrap()
             .iter()
             .any(|record| record.id == first.id));
-        assert_eq!(store.deliveries_to_close().unwrap()[0].id, first.id);
+        assert!(store
+            .deliveries_to_close(TELEGRAM_CLOSE_RETRY_MS)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            store
+                .deliveries_to_close(TELEGRAM_CLOSE_RETRY_MS + 1)
+                .unwrap()[0]
+                .id,
+            first.id
+        );
+        let delivery = MessageDelivery {
+            status: "closed".into(),
+            ..first.deliveries["telegram:123"].clone()
+        };
+        store
+            .save_delivery(&first.id, "telegram:123", &delivery)
+            .unwrap();
+        assert!(store.deliveries_to_close(i64::MAX).unwrap().is_empty());
     }
+
+    #[test]
+    fn telegram_cleanup_backfills_deliveries_from_before_the_queue() {
+        let store = Store::from_connection(Connection::open_in_memory().unwrap()).unwrap();
+        let (record, _) = store.send(request(), None).unwrap();
+        let conn = store.conn.into_inner();
+        conn.execute_batch(
+            "DROP TRIGGER nfn_telegram_closure_insert;
+             DROP TRIGGER nfn_telegram_closure_update;
+             DROP TRIGGER nfn_telegram_closure_delete;
+             DROP VIEW nfn_telegram_closure_times;
+             DROP TABLE nfn_telegram_closures;
+             DELETE FROM nfn_migrations WHERE name='telegram-closures';",
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE notifications SET status='resolved',
+             record=json_set(record,'$.status','resolved','$.deliveries',json(?2)) WHERE id=?1",
+            params![
+                record.id,
+                r#"{"telegram:123":{"status":"sent","target":123}}"#
+            ],
+        )
+        .unwrap();
+        let reopened = Store::from_connection(conn).unwrap();
+        assert_eq!(
+            reopened.deliveries_to_close(now()).unwrap()[0].id,
+            record.id
+        );
+    }
+
     #[test]
     fn interrupted_delivery_is_not_replayed_after_restart() {
         let dir = tempfile::tempdir().unwrap();

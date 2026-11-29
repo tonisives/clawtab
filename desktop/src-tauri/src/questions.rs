@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use clawtab_protocol::{ClaudeQuestion, QuestionOption};
 
-use crate::agent_hooks::{HookAgentState, HookRuntime};
+use crate::agent_hooks::{HookAgentState, HookPaneState, HookRuntime};
 use crate::agent_session::{
     detect_process_provider, ProcessProvider, ProcessSnapshot, SessionActivity,
 };
@@ -37,6 +37,7 @@ type DetectedAgent = (
 
 const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_secs(8);
 const PROCESS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
+const HOOK_SCREEN_FALLBACK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Strip ANSI escape sequences from text.
 pub(crate) fn strip_ansi(text: &str) -> String {
@@ -314,11 +315,6 @@ pub(crate) fn auto_yes_applies(
     auto_yes_panes: &HashSet<String>,
 ) -> bool {
     !question.requires_manual_answer && auto_yes_panes.contains(&question.pane_id)
-}
-
-fn should_capture_agent_screen(provider: ProcessProvider) -> bool {
-    // Provider errors can appear without a lifecycle hook, even while idle.
-    provider != ProcessProvider::Shell
 }
 
 /// Only inspect the latest output block above the composer. Older failures in
@@ -786,16 +782,12 @@ pub async fn question_detection_loop(
     let mut auto_answered_ids: HashMap<String, u32> = HashMap::new();
     let mut local_notifications_initialized = false;
     let mut question_signature = String::new();
-    let mut process_snapshot = ProcessSnapshot::capture();
-    let mut process_snapshot_at = Instant::now();
+    let mut pane_captures = HashMap::new();
     let mut bell_synced_auto_yes_panes = HashSet::new();
     let mut titles_synced_at: Option<Instant> = None;
 
     loop {
-        if process_snapshot_at.elapsed() >= PROCESS_SNAPSHOT_INTERVAL {
-            process_snapshot = ProcessSnapshot::capture();
-            process_snapshot_at = Instant::now();
-        }
+        let process_snapshot = ProcessSnapshot::recent();
         if titles_synced_at.is_none_or(|time| time.elapsed() >= PROCESS_SNAPSHOT_INTERVAL) {
             let task_titles = settings.lock().session_task_titles.clone();
             if let Err(error) =
@@ -805,8 +797,16 @@ pub async fn question_detection_loop(
             }
             titles_synced_at = Some(Instant::now());
         }
-        let detection =
-            detect_question_processes(&jobs_config, &job_status, &hook_runtime, &process_snapshot);
+        let mut immediate_captures = auto_yes_panes.lock().clone();
+        immediate_captures.extend(question_cache.keys().cloned());
+        let detection = detect_question_processes(
+            &jobs_config,
+            &job_status,
+            &hook_runtime,
+            &process_snapshot,
+            &immediate_captures,
+            &mut pane_captures,
+        );
         let processes = detection.processes;
         log::debug!("[questions] detected {} claude processes", processes.len());
 
@@ -2022,6 +2022,61 @@ struct DetectionResult {
     all_pane_ids: HashSet<String>,
 }
 
+struct PaneCapture {
+    at: Instant,
+    owner: completions::ProcessIdentity,
+    hook: HookPaneState,
+    visible: String,
+    cursor: u16,
+    layout: (u64, u16, u16),
+}
+
+impl PaneCapture {
+    fn reusable(
+        &self,
+        owner: Option<&completions::ProcessIdentity>,
+        hook: Option<&HookPaneState>,
+        now: Instant,
+    ) -> bool {
+        owner == Some(&self.owner)
+            && hook == Some(&self.hook)
+            && self.hook.state != HookAgentState::Waiting
+            && self.hook.attention.is_none()
+            && now.duration_since(self.at) < HOOK_SCREEN_FALLBACK_INTERVAL
+    }
+
+    fn restore(&self, process: &mut DetectedAgent) {
+        (process.9, process.10, process.11) = self.layout;
+        record_pane_capture(process, &self.visible, self.cursor);
+    }
+}
+
+fn store_pane_capture(
+    captures: &mut HashMap<String, PaneCapture>,
+    process: &mut DetectedAgent,
+    owner: Option<&completions::ProcessIdentity>,
+    hook: Option<HookPaneState>,
+    visible: String,
+    cursor: u16,
+) {
+    record_pane_capture(process, &visible, cursor);
+    if !visible.trim().is_empty() {
+        if let (Some(owner), Some(hook)) = (owner, hook) {
+            captures.insert(
+                process.0.clone(),
+                PaneCapture {
+                    at: Instant::now(),
+                    owner: owner.clone(),
+                    hook,
+                    visible,
+                    cursor,
+                    layout: (process.9, process.10, process.11),
+                },
+            );
+        }
+    }
+}
+
 fn detect_questions_is_view_session(name: &str) -> bool {
     name.starts_with("clawtab-") && name.contains("-view-")
 }
@@ -2031,7 +2086,7 @@ const DETECT_QUESTIONS_SEP: &str = "|||";
 fn list_panes_for_questions() -> Option<String> {
     use std::process::Command;
     let format_str = format!(
-        "#{{pane_id}}{0}#{{pane_current_command}}{0}#{{pane_current_path}}{0}#{{session_name}}{0}#{{window_name}}{0}#{{pane_pid}}{0}#{{history_size}}{0}#{{pane_width}}{0}#{{pane_height}}{0}#{{cursor_y}}",
+        "#{{pane_id}}{0}#{{pane_current_command}}{0}#{{pane_current_path}}{0}#{{session_name}}{0}#{{window_name}}{0}#{{pane_pid}}{0}#{{history_size}}{0}#{{pane_width}}{0}#{{pane_height}}{0}#{{cursor_y}}{0}#{{pane_title}}",
         DETECT_QUESTIONS_SEP
     );
     match Command::new("tmux")
@@ -2109,7 +2164,10 @@ fn detect_question_processes(
     job_status: &Arc<Mutex<HashMap<String, JobStatus>>>,
     hook_runtime: &HookRuntime,
     process_snapshot: &ProcessSnapshot,
+    immediate_captures: &HashSet<String>,
+    pane_captures: &mut HashMap<String, PaneCapture>,
 ) -> DetectionResult {
+    let now = Instant::now();
     let stdout = list_panes_for_questions().unwrap_or_default();
 
     let running_panes = collect_q_running_panes(jobs_config, job_status);
@@ -2123,8 +2181,8 @@ fn detect_question_processes(
     let mut capture_requests = Vec::new();
 
     for line in stdout.lines() {
-        let parts: Vec<&str> = line.splitn(10, DETECT_QUESTIONS_SEP).collect();
-        if parts.len() < 10 {
+        let parts: Vec<&str> = line.splitn(11, DETECT_QUESTIONS_SEP).collect();
+        if parts.len() < 11 {
             continue;
         }
         let (
@@ -2138,27 +2196,34 @@ fn detect_question_processes(
             pane_width,
             pane_height,
             cursor_y,
+            pane_title,
         ) = (
             parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7],
-            parts[8], parts[9],
+            parts[8], parts[9], parts[10],
         );
 
         all_pane_ids.insert(pane_id.to_string());
-        if detect_questions_is_view_session(session) {
+        if detect_questions_is_view_session(session) || !seen.insert(pane_id) {
             continue;
         }
 
         let Some(provider) = detect_process_provider(pane_pid, Some(process_snapshot)) else {
             continue;
         };
-        if provider == ProcessProvider::Codex {
-            if let Some(info) =
-                crate::agent_session::codex_session_activity_for_pane(pane_pid, process_snapshot)
-            {
-                session_activity.insert(pane_id.to_string(), info);
-            }
+        let thread_id = hook_runtime.bind_process_to_pane(
+            pane_id,
+            pane_pid,
+            provider,
+            process_snapshot,
+            pane_title,
+            cwd,
+        );
+        if let Some(info) = thread_id
+            .as_deref()
+            .and_then(crate::agent_session::codex_session_activity_for_thread)
+        {
+            session_activity.insert(pane_id.to_string(), info);
         }
-        hook_runtime.bind_process_to_pane(pane_id, pane_pid, provider, process_snapshot);
         log::debug!(
             "[questions] pane {} pid {} detected as {:?}",
             pane_id,
@@ -2166,9 +2231,6 @@ fn detect_question_processes(
             provider
         );
 
-        if !seen.insert(pane_id.to_string()) {
-            continue;
-        }
         if let Some(identity) = completions::process_identity(pane_pid, process_snapshot) {
             agent_processes.insert(pane_id.to_string(), identity);
         }
@@ -2181,13 +2243,7 @@ fn detect_question_processes(
         let pane_height = pane_height.parse().unwrap_or_default();
         let cursor_y = cursor_y.parse().unwrap_or_default();
         let hook_state = hook_runtime.pane_state(pane_id, provider);
-        let hook_backed = hook_state.is_some();
-        let should_capture = should_capture_agent_screen(provider);
-        if should_capture {
-            capture_requests.push((results.len(), pane_id.to_string(), pane_height, cursor_y));
-        }
-
-        results.push((
+        let mut process = (
             pane_id.to_string(),
             cwd.to_string(),
             session.to_string(),
@@ -2201,8 +2257,22 @@ fn detect_question_processes(
             pane_width,
             pane_height,
             provider,
-            hook_backed,
-        ));
+            hook_state.is_some(),
+        );
+        if provider != ProcessProvider::Shell {
+            let cached = pane_captures.get(pane_id).filter(|entry| {
+                !immediate_captures.contains(pane_id)
+                    && entry.reusable(agent_processes.get(pane_id), hook_state.as_ref(), now)
+                    && entry.layout == (history_size, pane_width, pane_height)
+            });
+            if let Some(cached) = cached {
+                cached.restore(&mut process);
+            } else {
+                pane_captures.remove(pane_id);
+                capture_requests.push((results.len(), pane_id, pane_height, cursor_y, hook_state));
+            }
+        }
+        results.push(process);
     }
 
     for info in crate::managed::list()
@@ -2211,64 +2281,80 @@ fn detect_question_processes(
         .filter(|info| info.status == crate::managed::Status::Running)
     {
         all_pane_ids.insert(info.id.clone());
-        let Some(provider) =
-            detect_process_provider(&info.child_pid.to_string(), Some(process_snapshot))
-                .filter(|provider| *provider != ProcessProvider::Shell)
+        let pane_pid = info.child_pid.to_string();
+        let Some(provider) = detect_process_provider(&pane_pid, Some(process_snapshot))
+            .filter(|provider| *provider != ProcessProvider::Shell)
         else {
             continue;
         };
-        let Ok(screen) = crate::terminal_backend::snapshot(&info.id) else {
-            continue;
-        };
-        if let Some(identity) =
-            completions::process_identity(&info.child_pid.to_string(), process_snapshot)
-        {
+        if let Some(identity) = completions::process_identity(&pane_pid, process_snapshot) {
             agent_processes.insert(info.id.clone(), identity);
         }
-        if provider == ProcessProvider::Codex {
-            if let Some(activity) = crate::agent_session::codex_session_activity_for_pane(
-                &info.child_pid.to_string(),
-                process_snapshot,
-            ) {
-                session_activity.insert(info.id.clone(), activity);
-            }
-        }
-        hook_runtime.bind_process_to_pane(
+        let thread_id = hook_runtime.bind_process_to_pane(
             &info.id,
-            &info.child_pid.to_string(),
+            &pane_pid,
             provider,
             process_snapshot,
+            info.launch.metadata.get("title").map_or("", String::as_str),
+            &info.launch.cwd,
         );
+        if let Some(activity) = thread_id
+            .as_deref()
+            .and_then(crate::agent_session::codex_session_activity_for_thread)
+        {
+            session_activity.insert(info.id.clone(), activity);
+        }
         let (group, job) =
             resolve_q_group_job(&info.id, &info.launch.cwd, &running_panes, &match_entries);
-        capture_requests.push((
-            results.len(),
-            info.id.clone(),
-            screen.size.rows,
-            screen.cursor_row,
-        ));
-        let hook_backed = hook_runtime.pane_state(&info.id, provider).is_some();
-        results.push((
+        let hook_state = hook_runtime.pane_state(&info.id, provider);
+        let mut process = (
             info.id.clone(),
             info.launch.cwd,
             String::new(),
-            info.id,
+            info.id.clone(),
             String::new(),
             group,
             job,
             String::new(),
             String::new(),
-            screen.output_revision,
-            screen.size.cols,
-            screen.size.rows,
+            0,
+            0,
+            0,
             provider,
-            hook_backed,
-        ));
+            hook_state.is_some(),
+        );
+        let owner = agent_processes.get(&info.id);
+        let cached = pane_captures.get(&info.id).filter(|entry| {
+            !immediate_captures.contains(&info.id)
+                && entry.reusable(owner, hook_state.as_ref(), now)
+        });
+        if let Some(cached) = cached {
+            cached.restore(&mut process);
+        } else {
+            pane_captures.remove(&info.id);
+            if let Ok(screen) = crate::terminal_backend::snapshot(&info.id) {
+                (process.9, process.10, process.11) =
+                    (screen.output_revision, screen.size.cols, screen.size.rows);
+                if let Ok(visible) =
+                    crate::terminal_backend::capture_pane_screen(&info.id, screen.size.rows)
+                {
+                    store_pane_capture(
+                        pane_captures,
+                        &mut process,
+                        owner,
+                        hook_state,
+                        visible,
+                        screen.cursor_row,
+                    );
+                }
+            }
+        }
+        results.push(process);
     }
 
     let tmux_requests: Vec<(&str, u16)> = capture_requests
         .iter()
-        .map(|(_, pane_id, pane_height, _)| (pane_id.as_str(), *pane_height))
+        .map(|(_, pane_id, pane_height, _, _)| (*pane_id, *pane_height))
         .collect();
     let captures =
         crate::terminal_backend::capture_pane_screens(&tmux_requests).unwrap_or_else(|error| {
@@ -2281,13 +2367,23 @@ fn detect_question_processes(
                 })
                 .collect()
         });
-    for ((result_index, _, _, cursor_y), visible) in capture_requests.into_iter().zip(captures) {
+    for ((result_index, pane_id, _, cursor_y, hook), visible) in
+        capture_requests.into_iter().zip(captures)
+    {
         // The visible screen contains interactive prompts and TUI repaint
         // activity. Scrollback growth is already available through
         // `history_size`, so a separate history capture would only duplicate
         // work in the hot polling loop.
-        record_pane_capture(&mut results[result_index], &visible, cursor_y);
+        store_pane_capture(
+            pane_captures,
+            &mut results[result_index],
+            agent_processes.get(pane_id),
+            hook,
+            visible,
+            cursor_y,
+        );
     }
+    pane_captures.retain(|pane_id, _| agent_processes.contains_key(pane_id));
 
     DetectionResult {
         processes: results,
@@ -2407,8 +2503,8 @@ mod tests {
     use super::{
         collect_q_running_panes, evict_stale_cache_entries, filter_auto_yes_questions,
         find_yes_option, parse_numbered_options, parse_opencode_buttons, record_pane_capture,
-        resolved_hook_activity, should_capture_agent_screen, terminal_alert, update_question_cache,
-        ActivityTracker, DetectedAgent, HookAgentState, ProcessProvider,
+        resolved_hook_activity, terminal_alert, update_question_cache, ActivityTracker,
+        DetectedAgent, HookAgentState, ProcessProvider,
     };
     use clawtab_protocol::{ClaudeQuestion, QuestionOption};
     use std::collections::HashSet;
@@ -3523,16 +3619,38 @@ $ curl -s https://boards-api.greenhouse.io/v1/boards/slack/jobs | sed -n '1,40p'
     }
 
     #[test]
-    fn captures_agents_for_terminal_only_questions_and_errors() {
-        for provider in [
-            ProcessProvider::Codex,
-            ProcessProvider::Claude,
-            ProcessProvider::Opencode,
-            ProcessProvider::Antigravity,
-        ] {
-            assert!(should_capture_agent_screen(provider));
-        }
-        assert!(!should_capture_agent_screen(ProcessProvider::Shell));
+    fn hook_capture_reuse_checks_prompt_state_identity_and_fallback_deadline() {
+        use super::{HookPaneState, PaneCapture, HOOK_SCREEN_FALLBACK_INTERVAL};
+        let at = Instant::now();
+        let hook = HookPaneState {
+            event: "stop".into(),
+            session_id: "session".into(),
+            state: HookAgentState::Idle,
+            attention: None,
+            updated_at_ms: 1,
+        };
+        let owner = super::completions::ProcessIdentity::for_tests("42");
+        let capture = PaneCapture {
+            at,
+            owner: owner.clone(),
+            hook: hook.clone(),
+            visible: "".into(),
+            cursor: 0,
+            layout: (0, 80, 24),
+        };
+        assert!(capture.reusable(Some(&owner), Some(&hook), at));
+        assert!(!capture.reusable(Some(&owner), None, at));
+        assert!(!capture.reusable(None, Some(&hook), at));
+        assert!(!capture.reusable(
+            Some(&owner),
+            Some(&hook),
+            at + HOOK_SCREEN_FALLBACK_INTERVAL
+        ));
+        let waiting = HookPaneState {
+            state: HookAgentState::Waiting,
+            ..hook
+        };
+        assert!(!capture.reusable(Some(&owner), Some(&waiting), at));
     }
 
     #[test]

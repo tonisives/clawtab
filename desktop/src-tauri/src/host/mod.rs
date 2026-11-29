@@ -141,12 +141,20 @@ pub fn execution_id(pane: &str, pid: &str, session: Option<&str>) -> Option<Stri
             .ok()
             .map(|info| info.execution_id);
     }
-    let owner = format!("{}:{}", pid, session.unwrap_or_default());
     let output = std::process::Command::new("tmux")
         .args(["show-options", "-p", "-v", "-t", pane, "@clawtab-execution"])
         .output()
         .ok()?;
-    let saved = String::from_utf8_lossy(&output.stdout);
+    tmux_execution_id(pane, pid, session, &String::from_utf8_lossy(&output.stdout))
+}
+
+pub(crate) fn tmux_execution_id(
+    pane: &str,
+    pid: &str,
+    session: Option<&str>,
+    saved: &str,
+) -> Option<String> {
+    let owner = format!("{}:{}", pid, session.unwrap_or_default());
     if let Some((saved_owner, id)) = saved.trim().rsplit_once('|') {
         if saved_owner == owner {
             return Some(id.into());
