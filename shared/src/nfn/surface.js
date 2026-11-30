@@ -2364,21 +2364,30 @@
   }
   async function saveSettings(patch, view) {
     if (settingsBusy) return;
-    settingsBusy = true; view.setAttribute("aria-busy", "true"); view._notice.textContent = "";
-    for (const input of view.querySelectorAll("input, select")) input.disabled = true;
+    settingsBusy = true;
+    if (view) {
+      view.setAttribute("aria-busy", "true"); view._notice.textContent = "";
+      for (const input of view.querySelectorAll("input, select")) input.disabled = true;
+    }
     try {
       const result = await call({ op: "save_settings", patch });
       if (result.settings) snapshot.settings = result.settings;
       return true;
-    } catch (error) { view._notice.textContent = String(error.message || error); return false; }
-    finally { settingsBusy = false; view.setAttribute("aria-busy", "false"); render(); }
+    } catch (error) {
+      if (!view) { openSettings(); view = host.querySelector(".notification-settings"); }
+      if (view) view._notice.textContent = String(error.message || error);
+      return false;
+    } finally { settingsBusy = false; view?.setAttribute("aria-busy", "false"); render(); }
   }
   function activeSilence() {
     const silence = snapshot.settings?.silence;
     return silence && silence.until > Date.now() ? silence : null;
   }
   async function toggleSilence(preset, view) {
-    if (activeSilence()?.preset === preset) { await saveSettings({ silence: null }, view); return; }
+    if (!preset || activeSilence()?.preset === preset) {
+      if (await saveSettings({ silence: null }, view)) { hiddenByUser = false; render(); }
+      return;
+    }
     const until = preset === "today" ? new Date().setHours(24, 0, 0, 0) : Date.now() + (preset === "1h" ? 60 : 15) * 60000;
     if (await saveSettings({ silence: { preset, until } }, view)) hideBar();
   }
@@ -2781,7 +2790,10 @@
     if (value.type === "window_focus") {
       nativeWindowFocus = Boolean(value.active); refreshHints(); return;
     }
-    if (value.type === "hide" && snapshot.remote) { hideBar(); return; }
+    if (value.type === "hide") { hideBar(); return; }
+    if (value.type === "silence" && !snapshot.remote) {
+      toggleSilence(value.preset, host.querySelector(".notification-settings")); return;
+    }
     if (value.type === "keyboard_focus") {
       if (!value.active) { hintInput = ""; return; }
       hiddenByUser = false; explicitOpen = true; native({ native: "presentation", active: true });
@@ -2822,13 +2834,8 @@
       });
       return;
     }
-    if (value.type === "toggle_notifications") {
-      if (!host.classList.contains("empty")) { hideBar(); return; }
-      receive({ type: "latest" }); return;
-    }
     if (value.type === "show" || value.type === "latest") {
       resetHandledActions();
-      if (value.type === "latest" && !pendingCount() && !host.classList.contains("empty")) { hideBar(); return; }
       hiddenByUser = false;
       explicitOpen = true; native({ native: "presentation", active: true });
       if (value.type === "latest") {

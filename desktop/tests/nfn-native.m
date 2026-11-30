@@ -254,19 +254,58 @@ static void verifyPresentationLifetime(void (^finish)(void)) {
     });
 }
 
-static void verifyPendingMenuToggle(void (^finish)(void)) {
-    [surface.statusItem.button performClick:nil];
+static NSMenu *updatedStatusMenu(void) {
+    NSMenu *menu = surface.statusItem.menu;
+    [surface menuNeedsUpdate:menu];
+    return menu;
+}
+
+static void selectMenuItem(NSMenu *menu, NSString *title) {
+    NSInteger index = [menu indexOfItemWithTitle:title];
+    if (!menu || index < 0) { fprintf(stderr, "Missing menu action: %s\n", title.UTF8String); exit(1); }
+    [menu performActionForItemAtIndex:index];
+}
+
+static void verifySilenceMenu(void (^finish)(void)) {
+    NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
+    if (silence.numberOfItems != 3 || ![silence itemWithTitle:@"15 Minutes"] || ![silence itemWithTitle:@"Rest of Today"]) {
+        fprintf(stderr, "Silence menu is missing duration options\n"); exit(1);
+    }
+    selectMenuItem(silence, @"1 Hour");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+        NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
+        NSDictionary *active = [surface activeSilence];
+        NSTimeInterval remaining = [active[@"until"] doubleValue] / 1000 - NSDate.date.timeIntervalSince1970;
+        if (surface.panel.visible || !surface.statusItem.button.appearsDisabled || ![active[@"preset"] isEqual:@"1h"]
+            || remaining < 3590 || remaining > 3600 || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOn) {
+            fprintf(stderr, "Silence did not hide the bar or mark the selected duration\n"); exit(1);
+        }
+        selectMenuItem(silence, @"Resume Messages");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+            NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
+            if ([surface activeSilence] || surface.statusItem.button.appearsDisabled || [silence itemWithTitle:@"Resume Messages"]
+                || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOff) {
+                fprintf(stderr, "Resume Messages did not clear the active silence\n"); exit(1);
+            }
+            printf("Native silence menu checks passed.\n");
+            finish();
+        });
+    });
+}
+
+static void verifyPendingMenuActions(void (^finish)(void)) {
+    selectMenuItem(updatedStatusMenu(), @"Show Bar");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
-        if (!surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Menu icon did not reopen pending messages\n"); exit(1); }
-        [surface.statusItem.button performClick:nil];
+        if (!surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Show Bar did not reopen pending messages\n"); exit(1); }
+        selectMenuItem(updatedStatusMenu(), @"Hide Bar");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
             [surface.web evaluateJavaScript:@"document.querySelector('#surface').classList.contains('empty')" completionHandler:^(id hidden, NSError *error) {
-                if (error || ![hidden boolValue] || surface.panel.visible || surface.notificationsVisible) { fprintf(stderr, "Second menu icon click did not hide pending messages\n"); exit(1); }
-                [surface.statusItem.button performClick:nil];
+                if (error || ![hidden boolValue] || surface.panel.visible || surface.notificationsVisible) { fprintf(stderr, "Hide Bar did not hide pending messages\n"); exit(1); }
+                selectMenuItem(updatedStatusMenu(), @"Show Bar");
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
                     [surface.web evaluateJavaScript:@"Boolean(document.querySelector('.card, .queue'))" completionHandler:^(id reopened, NSError *reopenError) {
-                        if (reopenError || ![reopened boolValue] || !surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Menu icon did not restore hidden pending messages\n"); exit(1); }
-                        finish();
+                        if (reopenError || ![reopened boolValue] || !surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Show Bar did not restore hidden pending messages\n"); exit(1); }
+                        verifySilenceMenu(finish);
                     }];
                 });
             }];
@@ -279,9 +318,9 @@ static void verifyEmptyBarToggle(void (^finish)(void)) {
     [surface.web evaluateJavaScript:script completionHandler:^(id kept, NSError *error) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
             if (error || ![kept boolValue] || !surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Collapsing empty History hid the notification bar\n"); exit(1); }
-            [surface.statusItem.button performClick:nil];
+            selectMenuItem(updatedStatusMenu(), @"Hide Bar");
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
-                if (surface.panel.visible || surface.notificationsVisible) { fprintf(stderr, "Second menu icon click did not hide the empty bar\n"); exit(1); }
+                if (surface.panel.visible || surface.notificationsVisible) { fprintf(stderr, "Hide Bar did not hide the empty bar\n"); exit(1); }
                 finish();
             });
         });
@@ -296,8 +335,8 @@ static void verifyInlineSettings(void (^finish)(void)) {
         snapshot[@"settings"] = @{@"delivery":@"native", @"focus":@"follow", @"placement":@"right", @"display":@"primary"};
         [surface push:snapshot];
         NSStatusItem *item = surface.statusItem;
-        if (!item || !item.button.image.isTemplate || item.menu || item.button.action != @selector(openNotifications:) || ![item.button.accessibilityLabel isEqual:@"ClawTab notifications"]) {
-            fprintf(stderr, "Daemon menu bar icon is not a direct notification button\n"); exit(1);
+        if (!item || !item.button.image.isTemplate || item.menu.numberOfItems != 3 || ![item.button.accessibilityLabel isEqual:@"ClawTab notifications"]) {
+            fprintf(stderr, "Daemon menu bar icon is missing its native menu\n"); exit(1);
         }
         [surface push:snapshot];
         if (surface.statusItem != item) { fprintf(stderr, "Snapshot recreated the menu bar icon\n"); exit(1); }
@@ -308,12 +347,12 @@ static void verifyInlineSettings(void (^finish)(void)) {
         settings[@"menu_bar_icon"] = @YES;
         [surface push:snapshot];
         if (!surface.statusItem) { fprintf(stderr, "Menu bar icon did not return after being enabled\n"); exit(1); }
-        [surface.statusItem.button performClick:nil];
+        selectMenuItem(updatedStatusMenu(), @"Show Bar");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
             [surface.web evaluateJavaScript:@"document.querySelector('#surface').classList.contains('pill') && !document.querySelector('.card, .queue')" completionHandler:^(id opened, NSError *openError) {
                 if (openError || ![opened boolValue] || !surface.panel.visible || !surface.notificationsVisible || surface.surfaceWidth > 225 || surface.surfaceHeight > 44) { fprintf(stderr, "Empty menu bar notifications did not open as a collapsed bar with native delivery\n"); exit(1); }
                 verifyEmptyBarToggle(^{
-                    [surface push:@{@"type":@"settings"}];
+                    selectMenuItem(updatedStatusMenu(), @"Settings…");
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
                         [surface.web evaluateJavaScript:@"Boolean(document.querySelector('.notification-settings'))" completionHandler:^(id visible, NSError *viewError) {
                             if (viewError || ![visible boolValue] || !surface.panel.visible || !surface.settingsVisible) {
@@ -323,7 +362,7 @@ static void verifyInlineSettings(void (^finish)(void)) {
                                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
                                     if (closeError || surface.settingsVisible || surface.panel.visible) { fprintf(stderr, "Closing empty settings left the panel visible\n"); exit(1); }
                                     printf("Native inline settings checks passed: opens with no pending cards or overlay delivery, then closes completely.\n");
-                                    printf("Native menu bar checks passed: icon persists across refreshes, toggles immediately, and opens the notification window directly with native delivery.\n");
+                                    printf("Native menu bar checks passed: icon persists across refreshes, and the menu can show and hide the bar and open Settings.\n");
                                     finish();
                                 });
                             }];
@@ -556,7 +595,19 @@ static void bridge(const char *raw) {
         [focusOperations addObject:operation];
         if ([operation isEqual:@"get"] || [operation isEqual:@"read"]) result = focusRecord;
     }
-    if ([operation isEqual:@"save_settings"]) { hintToggles++; NSMutableDictionary *settings = [surface.settings mutableCopy]; [settings addEntriesFromDictionary:value[@"command"][@"patch"]]; result = @{@"settings":settings}; }
+    if ([operation isEqual:@"save_settings"]) {
+        NSDictionary *patch = value[@"command"][@"patch"];
+        NSMutableDictionary *settings = [surface.settings mutableCopy];
+        [settings addEntriesFromDictionary:patch];
+        if (patch[@"silence"]) {
+            NSMutableDictionary *snapshot = [surface.snapshot mutableCopy];
+            snapshot[@"settings"] = settings;
+            snapshot[@"arrival"] = NSNull.null;
+            if (patch[@"silence"] != NSNull.null) snapshot[@"visible"] = @NO;
+            [surface push:snapshot];
+        } else hintToggles++;
+        result = @{@"settings":settings};
+    }
     if ([operation isEqual:@"context"]) result = @{@"log":@"Review ready\nWaiting for a decision",@"models":@[],@"plugins":@[],@"source":@{}};
     clawtab_nfn_push([[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{@"type":@"response",@"token":value[@"token"],@"value":result} options:0 error:nil] encoding:NSUTF8StringEncoding].UTF8String);
 }
@@ -614,7 +665,7 @@ int main(int argc, const char **argv) {
                         if (geometryOnly) {
                             verifyExpansion(^{
                                 printf("Native geometry checks passed: passive arrival, notch overlap, window cycling excluded, expansion follows Reduce Motion, and fixed top anchor.\n");
-                                verifyResizeCorners(^{ verifyMenuLayout(^{ verifyDragging(^{ verifyPresentationLifetime(^{ verifyPendingMenuToggle(^{ verifyInlineSettings(^{ clawtab_nfn_stop(); }); }); }); }); }); });
+                                verifyResizeCorners(^{ verifyMenuLayout(^{ verifyDragging(^{ verifyPresentationLifetime(^{ verifyPendingMenuActions(^{ verifyInlineSettings(^{ clawtab_nfn_stop(); }); }); }); }); }); });
                             });
                             return;
                         }
@@ -625,7 +676,7 @@ int main(int argc, const char **argv) {
                                     clawtab_nfn_activate(previousApplication);
                                     verifyExpansion(^{
                                         printf("Native checks passed: platform JSON booleans, passive panel, foreground preserved, notch overlap, window cycling excluded, reply focus, Command-A selection, expansion follows Reduce Motion, and fixed top anchor. Screenshots: /tmp/clawtab-nfn-native.png, /tmp/clawtab-nfn-expanded.png\n");
-                                        verifyResizeCorners(^{ verifyMenuLayout(^{ verifyDragging(^{ verifyPresentationLifetime(^{ verifyPendingMenuToggle(^{ verifyInlineSettings(^{ clawtab_nfn_stop(); }); }); }); }); }); });
+                                        verifyResizeCorners(^{ verifyMenuLayout(^{ verifyDragging(^{ verifyPresentationLifetime(^{ verifyPendingMenuActions(^{ verifyInlineSettings(^{ clawtab_nfn_stop(); }); }); }); }); }); });
                                     });
                                 }); });
                             });

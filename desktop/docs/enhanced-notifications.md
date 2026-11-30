@@ -111,9 +111,11 @@ position: null
 
 Dragging sets `placement: custom`, records the display ID, and saves `position: {right: 100, top: 40}` in points from the display's usable top-right corner. Cards grow left and down from this anchor and stay within the display. Choose Notch or Right column to restore an automatic position.
 
-The daemon owns the optional macOS menu bar icon. Clicking it opens the latest pending notification, or the collapsed bar when there are none. With no pending notifications, clicking the title opens History; collapsing History keeps the bar visible. Click the menu bar icon again to hide it. The collapsed count is plain text within the clickable, draggable title bar.
+Click the ClawTab icon in the macOS menu bar to show or hide the bar or open **Settings**. **Show Bar** opens the latest pending notification or the collapsed bar when the queue is empty. **Hide Bar** leaves messages pending. A new notification can open the bar again.
 
-Use the list icon for Pending and History, and the ClawTab icon inside the window for notification settings. **Close bar** hides the window without dismissing notifications. A new notification or another menu bar click can open it again. The desktop app has a Dock icon and does not create a second menu bar icon. Change `menu_bar_icon` in this file or use the **Menu bar icon** checkbox in notification settings; no desktop app or restart is needed.
+Under **Silence**, choose 15 minutes, one hour, or the rest of today. Choose **Resume Messages** to end silence early.
+
+Use the list icon in the bar for Pending and History. When the queue is empty, click the title to open History. Collapsing History keeps the bar visible. To remove the daemon's menu bar icon, clear **Menu bar icon** in notification settings or set `menu_bar_icon: false`. The settings take effect immediately.
 
 New notifications open their card when Pending or History is visible. A card being reviewed, an active bulk selection, and the settings form keep their current view.
 

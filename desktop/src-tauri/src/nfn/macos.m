@@ -138,7 +138,7 @@ static void setResizeCursor(NSCursor *cursor) {
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
 @end
 
-@interface NfnSurface : NSObject <WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler>
+@interface NfnSurface : NSObject <NSMenuDelegate, WKScriptMessageHandler, WKNavigationDelegate, WKURLSchemeHandler>
 @property NfnPanel *panel;
 @property NfnWebView *web;
 @property NSDictionary *snapshot;
@@ -344,6 +344,10 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
     if (self.screenLocked) [self endKeyboardFocus:NO];
     [self publishPlatform];
 }
+- (NSDictionary *)activeSilence {
+    NSDictionary *silence = [self.settings[@"silence"] isKindOfClass:NSDictionary.class] ? self.settings[@"silence"] : nil;
+    return [silence[@"until"] doubleValue] > NSDate.date.timeIntervalSince1970 * 1000 ? silence : nil;
+}
 - (void)updateStatusItem {
     BOOL enabled = !self.settings[@"menu_bar_icon"] || [self.settings[@"menu_bar_icon"] boolValue];
     if (!enabled) {
@@ -355,19 +359,47 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
         self.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         self.statusItem.button.image = self.statusIcon;
         self.statusItem.button.accessibilityLabel = @"ClawTab notifications";
-        self.statusItem.button.target = self;
-        self.statusItem.button.action = @selector(openNotifications:);
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:@"ClawTab Messages"];
+        menu.delegate = self;
+        [self menuNeedsUpdate:menu];
+        self.statusItem.menu = menu;
     }
-    NSDictionary *silence = [self.settings[@"silence"] isKindOfClass:NSDictionary.class] ? self.settings[@"silence"] : nil;
-    double until = [silence[@"until"] doubleValue];
-    BOOL silenced = until > NSDate.date.timeIntervalSince1970 * 1000;
-    self.statusItem.button.appearsDisabled = silenced;
-    if (silenced) {
+    NSDictionary *silence = [self activeSilence];
+    self.statusItem.button.appearsDisabled = silence != nil;
+    if (silence) {
         NSDateFormatter *formatter = [NSDateFormatter new]; formatter.timeStyle = NSDateFormatterShortStyle; formatter.dateStyle = NSDateFormatterNoStyle;
+        double until = [silence[@"until"] doubleValue];
         self.statusItem.button.toolTip = [NSString stringWithFormat:@"ClawTab messages silenced until %@", [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:until / 1000]]];
     } else self.statusItem.button.toolTip = @"ClawTab notifications";
 }
-- (void)openNotifications:(id)sender { [self push:@{@"type":@"toggle_notifications"}]; }
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [menu removeAllItems];
+    BOOL visible = self.panel.isVisible;
+    [menu addItemWithTitle:visible ? @"Hide Bar" : @"Show Bar"
+                   action:visible ? @selector(hideNotifications:) : @selector(openNotifications:) keyEquivalent:@""].target = self;
+
+    NSString *activePreset = [self activeSilence][@"preset"];
+    NSMenu *silence = [[NSMenu alloc] initWithTitle:@"Silence"];
+    NSArray *choices = @[@[@"15 Minutes", @"15m"], @[@"1 Hour", @"1h"], @[@"Rest of Today", @"today"]];
+    for (NSArray<NSString *> *choice in choices) {
+        NSMenuItem *item = [silence addItemWithTitle:choice[0] action:@selector(changeSilence:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = choice[1];
+        item.state = [choice[1] isEqual:activePreset] ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    if (activePreset) {
+        [silence addItem:NSMenuItem.separatorItem];
+        [silence addItemWithTitle:@"Resume Messages" action:@selector(changeSilence:) keyEquivalent:@""].target = self;
+    }
+    [menu addItemWithTitle:@"Silence" action:nil keyEquivalent:@""].submenu = silence;
+    [menu addItemWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@""].target = self;
+}
+- (void)openNotifications:(id)sender { [self push:@{@"type":@"latest"}]; }
+- (void)hideNotifications:(id)sender { [self push:@{@"type":@"hide"}]; }
+- (void)openSettings:(id)sender { [self push:@{@"type":@"settings"}]; }
+- (void)changeSilence:(NSMenuItem *)sender {
+    [self push:@{@"type":@"silence", @"preset":sender.representedObject ?: NSNull.null}];
+}
 - (void)screensChanged:(NSNotification *)notification {
     NSMutableSet *connected = [NSMutableSet set];
     for (NSScreen *screen in NSScreen.screens) [connected addObject:[screen.deviceDescription[@"NSScreenNumber"] stringValue]];
@@ -683,7 +715,7 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
         if (!self.ready) self.pendingPresentation = value;
     }
     BOOL opensRecord = [value[@"type"] isEqual:@"open_record"];
-    if ([value[@"type"] isEqual:@"show"] || [value[@"type"] isEqual:@"latest"] || [value[@"type"] isEqual:@"toggle_notifications"] || opensRecord) {
+    if ([value[@"type"] isEqual:@"show"] || [value[@"type"] isEqual:@"latest"] || opensRecord) {
         self.notificationsVisible = YES;
         if (!self.ready) self.pendingPresentation = value;
     }
@@ -694,7 +726,7 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
     if ([value[@"type"] isEqual:@"snapshot"]) {
         self.snapshot = value;
         self.settings = value[@"settings"] ?: @{};
-        [self updateStatusItem];
+        if (self.ready) [self updateStatusItem];
         [self configureFocusShortcut];
         [self positionWidth:self.surfaceWidth height:self.surfaceHeight];
         [self.media removeAllObjects];
