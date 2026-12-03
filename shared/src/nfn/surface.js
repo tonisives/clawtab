@@ -21,7 +21,7 @@
   let menu = null;
   let queueReturnId = null;
   let settingsOpen = false, settingsBusy = false, settingsReturnExpanded = false, settingsReturnMenu = null;
-  let silencePicker = null;
+  let barActions = null;
   const pendingCopies = new Map();
   let copySequence = 0;
   let copiedNoticeTimer = null;
@@ -635,7 +635,7 @@
         (Math.abs(before.width - after.width) > 1 || Math.abs(before.height - after.height) > 1)) {
       // Keep text at its final reading width while the surrounding shape grows.
       // Reflowing every animation frame makes the controls and output jump.
-      for (const node of host.querySelectorAll(":scope > .top, :scope > .card, :scope > .queue, :scope > .notification-settings, :scope > .todo-view, :scope > .menu-overlay, :scope > .silence-view")) {
+      for (const node of host.querySelectorAll(":scope > .top, :scope > .card, :scope > .queue, :scope > .notification-settings, :scope > .todo-view, :scope > .menu-overlay, :scope > .bar-actions-view")) {
         node.style.width = `${after.width - (placement === "notch" ? 0 : 2)}px`;
         if (fadeContent && !node.classList.contains("top") && !node.classList.contains("card")) {
           const fade = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: 60, fill: "backwards" });
@@ -674,7 +674,7 @@
     size();
   }
   function fitReviewHeight() {
-    if (!card?.matches(".social-card, .stack-card") || snapshot.remote || resizedSize || layoutAnimation || details || menu || queue || settingsOpen || todosOpen || silencePicker) return;
+    if (!card?.matches(".social-card, .stack-card") || snapshot.remote || resizedSize || layoutAnimation || details || menu || queue || settingsOpen || todosOpen || barActions) return;
     const body = card._body;
     host.style.height = "";
     const needed = Math.ceil(host.getBoundingClientRect().height + body.scrollHeight - body.clientHeight + card.scrollHeight - card.clientHeight);
@@ -731,7 +731,7 @@
     if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; remaining = Math.max(0, remaining - (performance.now() - timerStarted)); }
   }
   function resumeTimer() {
-    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer || silencePicker) return;
+    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer || barActions) return;
     const record = records.get(current);
     if (record?.request.template !== "update") return;
     if (record.request.data?.event === "agent_alert" && pending(record)) return;
@@ -746,7 +746,7 @@
     }
     if (!finished) reviewVersion++;
     if (typeof keepVisible !== "boolean") keepVisible = explicitOpen && !pendingCount();
-    silencePicker = null;
+    barActions = null;
     finishResize(); resizedSize = null; resizeRightOffset = 0;
     leaveSettings(); todosOpen = false;
     presented = false; explicitOpen = keepVisible === true; native({ native: "presentation", active: explicitOpen });
@@ -839,7 +839,7 @@
     finally { navigating = false; }
   }
   function startContext() {
-    if (!details || !current || queue || settingsOpen || silencePicker || document.hidden) return;
+    if (!details || !current || queue || settingsOpen || barActions || document.hidden) return;
     refreshContext(true);
     if (!logTimer) logTimer = setInterval(refreshContext, 1000);
   }
@@ -2234,7 +2234,7 @@
     panel.style.bottom = `${nativeFooter ? 8 : Math.max(0, bounds.bottom - anchor.top + 8)}px`;
   }
   function fitOpenMenuHeight() {
-    if (snapshot.remote || layoutAnimation || silencePicker) return;
+    if (snapshot.remote || layoutAnimation || barActions) return;
     const overlay = host.querySelector(".open-overlay"), panel = overlay?.querySelector(".open-menu");
     const trigger = card?._openSession;
     if (!panel || !trigger) return;
@@ -2386,6 +2386,7 @@
     const silence = snapshot.settings?.silence;
     return silence && silence.until > Date.now() ? silence : null;
   }
+  const cornerOptions = [["top_left", "Top left"], ["top_right", "Top right"], ["bottom_left", "Bottom left"], ["bottom_right", "Bottom right"]];
   function toggleSilence(preset, view) {
     return setSilence(activeSilence()?.preset === preset ? null : preset, view);
   }
@@ -2395,41 +2396,64 @@
     if (preset) hideBar();
     else {
       hiddenByUser = false;
-      if (silencePicker) closeSilencePicker();
+      if (barActions) closeBarActions();
       else render();
     }
   }
-  function showSilencePicker(releaseFocus) {
-    if (snapshot.remote || preview || silencePicker) return;
+  function showBarActions(releaseFocus) {
+    if (snapshot.remote || preview || barActions) return;
     const previousFocus = document.activeElement;
     finishResize(); clearTimeout(completionTimer); pauseTimer(); stopContext();
-    silencePicker = { previousFocus, releaseFocus };
+    barActions = { previousFocus, releaseFocus, wasHidden: host.classList.contains("empty"), duration: "1h" };
     native({ native: "presentation", active: true });
     render();
-    host.querySelector('.silence-view [data-silence="1h"]').focus({ preventScroll: true });
+    host.querySelector('.bar-actions-view [data-silence="1h"]').focus({ preventScroll: true });
     refreshHints();
   }
-  function closeSilencePicker(restoreFocus = true) {
-    const { previousFocus, releaseFocus } = silencePicker;
-    silencePicker = null;
+  function closeBarActions(restoreFocus = true) {
+    const { previousFocus, releaseFocus } = barActions;
+    barActions = null;
     native({ native: "presentation", active: explicitOpen || presented });
     if (releaseFocus) native({ native: "keyboard_exit", restore: restoreFocus });
     render(); startContext(); resumeTimer();
     if (!releaseFocus && restoreFocus) previousFocus?.focus({ preventScroll: true });
   }
-  function renderSilencePicker() {
-    let view = host.querySelector(".silence-view");
+  async function moveToCorner(view) {
+    const actions = barActions;
+    if (!await saveSettings({ placement: "corner" }, view) || barActions !== actions) return;
+    resizeRightOffset = 0;
+    if (actions.wasHidden && !activeSilence()) { hiddenByUser = false; explicitOpen = true; }
+    closeBarActions();
+  }
+  function renderBarActions() {
+    let view = host.querySelector(".bar-actions-view");
     if (!view) {
-      view = el("section", "silence-view");
-      view.setAttribute("aria-labelledby", "silence-heading");
-      const heading = el("div", "settings-heading"), title = el("h1", "", "Silence messages");
-      title.id = "silence-heading";
-      heading.append(title, button("Cancel", () => closeSilencePicker(), "utility"));
+      view = el("section", "bar-actions-view");
+      view.setAttribute("aria-labelledby", "bar-actions-heading");
+      const heading = el("div", "settings-heading"), title = el("h1", "", "Message bar");
+      title.id = "bar-actions-heading";
+      heading.append(title, button("Cancel", () => closeBarActions(), "utility"));
+      const action = (key, label, run) => {
+        const control = button("", run, "utility bar-action");
+        control.setAttribute("aria-keyshortcuts", key);
+        const caption = el("span", "", label), hint = el("kbd", "", key);
+        hint.setAttribute("aria-hidden", "true");
+        control.append(caption, hint);
+        return control;
+      };
+      const hide = action("H", "Hide bar", hideBar);
+      view._move = action("M", "", () => moveToCorner(view));
+      const silence = action("S", "Silence messages", () => setSilence(barActions.duration, view));
       const choices = el("div", "silence-choices");
       choices.setAttribute("role", "group"); choices.setAttribute("aria-label", "Duration");
       for (const [preset, label] of [["15m", "15 minutes"], ["1h", "1 hour"], ["today", "Rest of today"]]) {
         const choice = button(label, () => setSilence(preset, view));
-        choice.dataset.silence = preset; choices.append(choice);
+        choice.dataset.silence = preset;
+        choice.addEventListener("focus", () => {
+          barActions.duration = preset;
+          for (const other of choices.children) other.classList.toggle("selected", other === choice);
+        });
+        choices.append(choice);
       }
       choices.addEventListener("keydown", event => {
         const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
@@ -2439,8 +2463,12 @@
       });
       view._resume = button("Resume messages", () => setSilence(null, view), "utility silence-resume");
       view._notice = el("div", "notice"); view._notice.setAttribute("role", "status");
-      view.append(heading, choices, view._resume, view._notice); host.prepend(view);
+      const silenceSection = el("div", "bar-silence");
+      silenceSection.append(silence, choices, view._resume);
+      view.append(heading, hide, view._move, silenceSection, view._notice); host.prepend(view);
     }
+    const corner = cornerOptions.find(([id]) => id === snapshot.settings?.move_corner)?.[1] || "Top right";
+    view._move.firstElementChild.textContent = `Move to ${corner.toLowerCase()}`;
     view._resume.hidden = !activeSilence();
   }
   function renderSettings() {
@@ -2475,7 +2503,8 @@
         buttons[next].click(); buttons[next].focus();
       });
       const fields = [
-        ["placement", "Position", [["notch", "Notch"], ["right", "Right side"], ["custom", "Custom"]]],
+        ["placement", "Position", [["notch", "Notch"], ["right", "Right side"], ["corner", "Corner"], ["custom", "Custom"]]],
+        ["move_corner", "Move corner", cornerOptions],
         ["display", "Display", []],
         ["delivery", "Delivery", [["enhanced", "ClawTab"], ["native", "macOS"], ["both", "Both"]]],
         ["focus", "Focus", [["follow", "Follow macOS"], ["independent", "Always show"]]],
@@ -2483,7 +2512,7 @@
         ["hover_expand", "Expand on hover", "checkbox"],
         ["keyboard_hints", "Keyboard hints (double Option)", "checkbox"],
         ["focus_shortcut", "Focus shortcut", "text"],
-        ["silence_shortcut", "Silence shortcut", "text"],
+        ["silence_shortcut", "Message bar actions shortcut", "text"],
         ["sound", "Sound", "checkbox"],
         ["menu_bar_icon", "Menu bar icon", "checkbox"],
         ["require_agent_identity", "Require agent identification", "checkbox"],
@@ -2524,7 +2553,7 @@
       const help = el("dl", "shortcut-help");
       for (const [keys, action] of [
         ["Focus shortcut", "Show and focus the bar. Press again to return to your app."],
-        ["Silence shortcut", "Choose how long to hide and silence the bar."],
+        ["Message bar actions", "Press H to hide, M to move, or S to silence."],
         ["Option, Option", "Toggle button hints while the bar has focus."],
         ["H / L", "Previous / next message card."],
         ["J / K", "Next / previous list row. Prefix with a count, such as 3j."],
@@ -2539,7 +2568,7 @@
         ["Home / End", "First / last list row."],
         ["Escape", "Clear a count or search, close settings, or collapse the bar."],
       ]) help.append(el("dt", "", keys), el("dd", "", action));
-      panels.get("shortcuts").append(el("p", "shortcuts-note", "Focus and Silence work from any app. Leave a field blank to turn off its shortcut."), help);
+      panels.get("shortcuts").append(el("p", "shortcuts-note", "Both shortcuts work from any app. Leave a field blank to turn it off."), help);
       view._notice = el("div", "notice settings-notice"); view._notice.setAttribute("role", "status"); view.append(view._notice);
     }
     for (const tab of view.querySelectorAll("[data-settings-tab]")) {
@@ -2548,7 +2577,7 @@
     }
     for (const panel of view.querySelectorAll("[data-settings-panel]")) panel.hidden = panel.dataset.settingsPanel !== settingsTab;
     if (shortcutError) view._notice.textContent = shortcutError;
-    const values = { delivery: "enhanced", placement: "notch", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", silence_shortcut: "Ctrl+Alt+b", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
+    const values = { delivery: "enhanced", placement: "notch", move_corner: "top_right", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", silence_shortcut: "Ctrl+Alt+b", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
     const display = view.querySelector('[data-setting="display"]');
     const displays = [["primary", "Primary display"], ["built_in", "Built-in display"], ["pointer", "Follow pointer"], ...(snapshot.platform?.displays || []).map(item => [item.id, item.name])];
     if (!displays.some(([id]) => id === values.display)) displays.push([values.display, "Saved display"]);
@@ -2577,7 +2606,7 @@
     return view;
   }
   function canResize() {
-    return current && !queue && !settingsOpen && !todosOpen && !silencePicker && !preview && !snapshot.remote;
+    return current && !queue && !settingsOpen && !todosOpen && !barActions && !preview && !snapshot.remote;
   }
   function applyResizedSize() {
     const active = canResize() && resizedSize;
@@ -2606,7 +2635,7 @@
     height = Math.round(Math.max(Math.min(280, maxHeight), Math.min(height, maxHeight)));
     const showDetails = details;
     resizedSize = { width, height, showDetails };
-    if (east) resizeRightOffset = origin.rightOffset + width - origin.width;
+    if (east && !geometry.corner) resizeRightOffset = origin.rightOffset + width - origin.width;
     expanded = true; pauseTimer(); stopAnimation(); applyResizedSize();
     size();
   }
@@ -2629,7 +2658,8 @@
     resizing.started = true;
     host.classList.add("resizing");
     const horizontal = edge.includes("w") ? -dx : edge.includes("e") ? dx : 0;
-    resizeTo(width + horizontal * (placement === "notch" ? 2 : 1), height + (edge.includes("s") ? dy : 0), resizing);
+    const vertical = edge.includes("s") ? dy * (geometry.align_bottom ? -1 : 1) : 0;
+    resizeTo(width + horizontal * (placement === "notch" ? 2 : 1), height + vertical, resizing);
   }
   function renderResizeHandles() {
     for (const edge of ["w", "e", "s", "sw", "se"]) {
@@ -2655,7 +2685,7 @@
         control.addEventListener("keydown", event => {
           const horizontal = edge.includes("w") || edge.includes("e"), vertical = edge.includes("s");
           const dx = horizontal ? ({ ArrowLeft: -16, ArrowRight: 16 }[event.key] || 0) : 0;
-          const dy = vertical ? ({ ArrowUp: -16, ArrowDown: 16 }[event.key] || 0) : 0;
+          const dy = vertical ? ({ ArrowUp: -16, ArrowDown: 16 }[event.key] || 0) * (geometry.align_bottom ? -1 : 1) : 0;
           if (!canResize() || !dx && !dy) return;
           event.preventDefault(); event.stopPropagation(); stopAnimation();
           const bounds = host.getBoundingClientRect();
@@ -2664,7 +2694,7 @@
         });
         host.append(control);
       }
-      control.hidden = !canResize();
+      control.hidden = !canResize() || Boolean(geometry.corner && edge.includes(geometry.align_left ? "w" : "e"));
     }
   }
   function draggableBar(control) {
@@ -2708,20 +2738,20 @@
     // The native east-edge limit follows the animated width. It affects the
     // next manual drag, not this transition's destination.
     const { max_width_e, native_resize, ...layoutGeometry } = geometry;
-    const signature = JSON.stringify(silencePicker ? ["silence", layoutGeometry, Boolean(activeSilence())]
+    const signature = JSON.stringify(barActions ? ["actions", layoutGeometry, Boolean(activeSilence())]
       : [current, expanded, details, queue, settingsOpen, todosOpen, menu, replyStates.get(current), resizedSize, layoutGeometry, snapshot.visible, records.get(current)?.request]);
     const continuingAnimation = layoutAnimation && signature === renderedLayout;
     if (!continuingAnimation) stopAnimation();
     renderedLayout = signature;
-    if (silencePicker) {
-      host.className = `${placement} expanded silence-open`;
+    if (barActions) {
+      host.className = `${placement} expanded bar-actions-open`;
       applyResizedSize();
-      renderSilencePicker();
+      renderBarActions();
       if (!animate) size(); else if (!continuingAnimation) animateLayout(before);
       syncNativePointerHover();
       return;
     }
-    host.querySelector(".silence-view")?.remove();
+    host.querySelector(".bar-actions-view")?.remove();
     const count = pendingCount();
     if (!presented && !hiddenByUser && current && records.has(current) && (snapshot.visible || explicitOpen) && !preview) {
       presented = true; native({ native: "presentation", active: true });
@@ -2855,11 +2885,11 @@
     if (value.type === "window_focus") {
       const lostFocus = nativeWindowFocus && !value.active;
       nativeWindowFocus = Boolean(value.active);
-      if (silencePicker && lostFocus) closeSilencePicker(false);
+      if (barActions && lostFocus) closeBarActions(false);
       refreshHints(); return;
     }
     if (value.type === "hide") { hideBar(); return; }
-    if (value.type === "silence_picker") { showSilencePicker(value.release_focus); return; }
+    if (value.type === "bar_actions") { showBarActions(value.release_focus); return; }
     if (value.type === "silence" && !snapshot.remote) {
       toggleSilence(value.preset, host.querySelector(".notification-settings")); return;
     }
@@ -2871,7 +2901,7 @@
       }
       host.tabIndex = -1; host.focus({ preventScroll: true }); render(); return;
     }
-    if (value.type === "keyboard_collapse") { if (silencePicker) closeSilencePicker(); else collapse(true); return; }
+    if (value.type === "keyboard_collapse") { if (barActions) closeBarActions(); else collapse(true); return; }
     if (value.type === "toggle_hints") {
       if (preview || snapshot.remote) return;
       call({ op: "save_settings", patch: { keyboard_hints: !snapshot.settings?.keyboard_hints } })
@@ -2894,7 +2924,7 @@
       clearTimeout(promise.timer); promises.delete(String(value.token));
       if (value.error) promise.reject(new Error(value.error)); else promise.resolve(value.value); return;
     }
-    if (silencePicker && ["open_record", "show", "latest", "settings"].includes(value.type)) closeSilencePicker();
+    if (barActions && ["open_record", "show", "latest", "settings"].includes(value.type)) closeBarActions();
     if (value.type === "open_record" && typeof value.id === "string") {
       const version = ++reviewVersion;
       hiddenByUser = false; explicitOpen = true;
@@ -3003,7 +3033,7 @@
     if (target && host.contains(target)) for (let node = target; node; node = node.parentElement) {
       next.add(node); if (node === host) break;
     }
-    if (target?.closest(".resize-sw") && host.contains(target) && card?._detailsButton) next.add(card._detailsButton);
+    if (!geometry.align_bottom && target?.closest(".resize-sw") && host.contains(target) && card?._detailsButton) next.add(card._detailsButton);
     for (const node of nativeHovered) if (!next.has(node)) node.removeAttribute("data-native-hover");
     for (const node of next) if (!nativeHovered.has(node)) node.setAttribute("data-native-hover", "");
     nativeHovered = next;
@@ -3019,7 +3049,7 @@
     hovering = active;
     host.dataset.pointerActive = String(Boolean(active && !snapshot.remote && !preview));
     if (active) pauseTimer(); else resumeTimer();
-    if (entered && snapshot.settings?.hover_expand && current && !expanded && !silencePicker) openRecord(current);
+    if (entered && snapshot.settings?.hover_expand && current && !expanded && !barActions) openRecord(current);
   }
   function syncFocusAppearance(active = hasWindowFocus()) {
     const desktop = String(!snapshot.remote && !preview), keyboardActive = String(desktop === "true" && active);
@@ -3063,7 +3093,7 @@
   }
   function refreshHints() {
     syncFocusAppearance();
-    if (!snapshot.settings?.keyboard_hints || snapshot.remote || preview || silencePicker || !hasWindowFocus() || host.classList.contains("empty")) {
+    if (!snapshot.settings?.keyboard_hints || snapshot.remote || preview || barActions || !hasWindowFocus() || host.classList.contains("empty")) {
       hintOverlay.replaceChildren(); hintTargets = []; hintLabels = []; hintInput = ""; return;
     }
     const targets = [...host.querySelectorAll('button,input:not([type="hidden"]),textarea,select,summary,a[href],[role="button"]')].filter(node => {
@@ -3210,8 +3240,13 @@
     if (!focused) { native({ native: "text_focus", active: false }); resumeTimer(); }
   }));
   document.addEventListener("keydown", event => {
-    if (silencePicker) {
-      if (event.key === "Escape") { event.preventDefault(); closeSilencePicker(); }
+    if (barActions) {
+      if (event.key === "Escape") { event.preventDefault(); closeBarActions(); }
+      const key = event.key.toUpperCase();
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && ["H", "M", "S"].includes(key)) {
+        event.preventDefault();
+        if (!event.repeat) host.querySelector(`.bar-action[aria-keyshortcuts="${key}"]`)?.click();
+      }
       return;
     }
     if (handleCardShortcut(event)) return;
@@ -3237,7 +3272,7 @@
     node.dataset.pageId = record.id;
     return { node, details: showDetails };
   }, outsideClick() {
-    if (silencePicker) { closeSilencePicker(false); return; }
+    if (barActions) { closeBarActions(false); return; }
     const request = records.get(current)?.request;
     if (!expanded && request?.template === "update" && request.data?.event !== "agent_alert") collapse();
   }, setPlacement(value) {
@@ -3245,7 +3280,8 @@
     if (JSON.stringify(next) === JSON.stringify(geometry)) return;
     geometry = next; placement = next.placement;
     host.style.setProperty("--notch-overlap", `${placement === "notch" ? next.overlap || 38 : 0}px`);
-    document.body.style.justifyContent = placement === "notch" ? "center" : "flex-end";
+    document.body.style.justifyContent = placement === "notch" ? "center" : next.align_left ? "flex-start" : "flex-end";
+    document.body.classList.toggle("bar-bottom", Boolean(next.align_bottom));
     for (const [key, property] of [["overlap", "--notch-overlap"], ["notch_width", "--notch-width"], ["max_width", "--surface-max-width"], ["max_height", "--surface-max-height"], ["list_max_height", "--surface-list-max-height"], ["shadow_inset", "--surface-shadow-inset"], ["shadow_bottom", "--surface-shadow-bottom"]]) {
       if (Number.isFinite(next[key])) (key.startsWith("shadow_") ? document.body : host).style.setProperty(property, `${next[key]}px`);
     }

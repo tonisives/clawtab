@@ -174,6 +174,9 @@ static void setResizeCursor(NSCursor *cursor) {
 @property NSNumber *lastPointerFocus;
 @property NSValue *lastPointerPosition;
 @property BOOL notchPlacement;
+@property BOOL cornerPlacement;
+@property BOOL leftPlacement;
+@property BOOL bottomPlacement;
 @property NSString *lastGeometry;
 @property NSMutableDictionary<NSString *, NSDictionary *> *notchGeometry;
 @property BOOL dragging;
@@ -188,7 +191,7 @@ static void setResizeCursor(NSCursor *cursor) {
 @property BOOL screenLocked;
 @property NSDictionary *pendingPresentation;
 - (void)toggleKeyboardFocus;
-- (void)showSilencePicker;
+- (void)showBarActions;
 - (void)beginKeyboardFocus;
 - (void)beginKeyboardFocusWithPresentation:(NSDictionary *)presentation;
 - (void)endKeyboardFocus:(BOOL)restore;
@@ -219,7 +222,7 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
     OSStatus status = GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hotKey), NULL, &hotKey);
     if (status != noErr || hotKey.signature != hotKeySignature) return eventNotHandledErr;
     if (hotKey.id == focusShortcutID) [surface toggleKeyboardFocus];
-    else if (hotKey.id == silenceShortcutID) [surface showSilencePicker];
+    else if (hotKey.id == silenceShortcutID) [surface showBarActions];
     else return eventNotHandledErr;
     return noErr;
 }
@@ -530,7 +533,14 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
     NSDictionary *camera = [self notchForScreen:screen];
     CGFloat topInset = [camera[@"inset"] doubleValue], notchWidth = [camera[@"width"] doubleValue];
     BOOL notch = [self.settings[@"placement"] isEqual:@"notch"] && topInset > 0;
+    BOOL corner = [self.settings[@"placement"] isEqual:@"corner"];
+    NSString *target = self.settings[@"move_corner"] ?: @"top_right";
+    BOOL left = corner && [target hasSuffix:@"_left"];
+    BOOL bottom = corner && [target hasPrefix:@"bottom_"];
     self.notchPlacement = notch;
+    self.cornerPlacement = corner;
+    self.leftPlacement = left;
+    self.bottomPlacement = bottom;
     NSRect available = screen.visibleFrame;
     CGFloat overlap = notch ? topInset : 0;
     // Keep WebKit's canvas still. Only the shape inside it changes size.
@@ -539,6 +549,10 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
     CGFloat x = notch ? [camera[@"center"] doubleValue] - w / 2 : NSMaxX(available) - w - MIN(384, available.size.width / 3);
     x = MAX(NSMinX(available) + shadowInset, MIN(x, NSMaxX(available) - w - shadowInset));
     CGFloat y = notch ? NSMaxY(screen.frame) - h : NSMaxY(available) - h - 12;
+    if (corner) {
+        x = left ? NSMinX(available) + 16 : NSMaxX(available) - w - 16;
+        if (bottom) y = NSMinY(available) + 12;
+    }
     if ([self.settings[@"placement"] isEqual:@"custom"] && [self.settings[@"position"] isKindOfClass:NSDictionary.class]) {
         NSDictionary *position = self.settings[@"position"];
         CGFloat right = NSMaxX(available) - [position[@"right"] doubleValue];
@@ -547,14 +561,15 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
         top = MAX(NSMinY(available) + shadowBottom + MIN(height, h), MIN(top, NSMaxY(available)));
         x = right - w; y = top - h;
     }
-    if (!notch) x += MAX(NSMinX(available) + shadowInset + MIN(width, w) - (x + w), MIN(self.surfaceRightOffset, NSMaxX(available) - shadowInset - (x + w)));
+    if (!notch && !corner) x += MAX(NSMinX(available) + shadowInset + MIN(width, w) - (x + w), MIN(self.surfaceRightOffset, NSMaxX(available) - shadowInset - (x + w)));
     NSRect frame = NSMakeRect(x - shadowInset, y - shadowBottom, w + shadowInset * 2, h + shadowBottom);
     if (!NSEqualRects(frame, self.panel.frame)) [self.panel setFrame:frame display:YES];
     [self updateMousePassthrough];
     NSDictionary *geometry = @{@"placement":notch ? @"notch" : @"right", @"overlap":@(overlap),
         @"notch_width":@(MAX(0, notchWidth)), @"max_width":@(w),
         @"shadow_inset":@(shadowInset), @"shadow_bottom":@(shadowBottom),
-        @"max_width_e":@(MIN(w, width + NSMaxX(available) - shadowInset - (x + w))), @"native_resize":@YES,
+        @"max_width_e":@(corner ? w : MIN(w, width + NSMaxX(available) - shadowInset - (x + w))), @"native_resize":@YES,
+        @"corner":@(corner), @"align_left":@(left), @"align_bottom":@(bottom),
         @"max_height":@(h), @"list_max_height":@(available.size.height * .8), @"reduce_motion":@(NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)};
     NSString *json = [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:geometry options:NSJSONWritingSortedKeys error:nil] encoding:NSUTF8StringEncoding];
     if (self.ready && ![json isEqual:self.lastGeometry]) {
@@ -595,6 +610,7 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
         self.dragging = YES;
         self.surfaceRightOffset = 0;
         self.notchPlacement = NO;
+        self.cornerPlacement = self.leftPlacement = self.bottomPlacement = NO;
         self.lastGeometry = nil;
         [self.web evaluateJavaScript:[NSString stringWithFormat:@"window.nfn.setPlacement({placement:'right',overlap:0,max_width:%g,max_height:%g,shadow_inset:%g,shadow_bottom:%g,reduce_motion:true})", self.panel.frame.size.width - shadowInset * 2, self.panel.frame.size.height - shadowBottom, shadowInset, shadowBottom] completionHandler:nil];
         [self drag:@{@"phase":@"move", @"dx":value[@"dx"] ?: @0, @"dy":value[@"dy"] ?: @0}];
@@ -623,8 +639,10 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
 - (NSRect)surfaceFrame {
     NSRect frame = self.panel.frame;
     CGFloat width = MIN(self.surfaceWidth, frame.size.width - shadowInset * 2), height = MIN(self.surfaceHeight, frame.size.height - shadowBottom);
-    CGFloat x = self.notchPlacement ? NSMidX(frame) - width / 2 : NSMaxX(frame) - shadowInset - width;
-    return NSMakeRect(x, NSMaxY(frame) - height, width, height);
+    CGFloat x = self.notchPlacement ? NSMidX(frame) - width / 2
+        : self.leftPlacement ? NSMinX(frame) + shadowInset : NSMaxX(frame) - shadowInset - width;
+    CGFloat y = self.bottomPlacement ? NSMinY(frame) + shadowBottom : NSMaxY(frame) - height;
+    return NSMakeRect(x, y, width, height);
 }
 
 - (NSCursor *)resizeCursorForEvent:(NSEvent *)event {
@@ -635,16 +653,25 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
     if (!self.panel.visible || !self.surfaceResizable || self.dragging) return nil;
     NSRect frame = [self surfaceFrame];
     if (!NSPointInRect(point, frame)) return nil;
-    CGFloat left = point.x - NSMinX(frame), right = NSMaxX(frame) - point.x, bottom = point.y - NSMinY(frame);
-    BOOL corner = bottom < 24 && (left < 24 || right < 24);
+    CGFloat left = point.x - NSMinX(frame), right = NSMaxX(frame) - point.x;
+    if (self.cornerPlacement) {
+        if (self.leftPlacement) left = CGFLOAT_MAX;
+        else right = CGFLOAT_MAX;
+    }
+    CGFloat vertical = self.bottomPlacement ? NSMaxY(frame) - point.y : point.y - NSMinY(frame);
+    BOOL corner = vertical < 24 && (left < 24 || right < 24);
     CGFloat overlap = self.notchPlacement ? [[self notchForScreen:[self selectedScreen]][@"inset"] doubleValue] : 0;
-    if (!corner && bottom >= 8 && (MIN(left, right) >= 8 || point.y > NSMaxY(frame) - overlap)) return nil;
+    if (!corner && vertical >= 8 && (MIN(left, right) >= 8 || point.y > NSMaxY(frame) - overlap)) return nil;
     if (@available(macOS 15.0, *)) {
-        NSCursorFrameResizePosition position = corner ? (left < 24 ? NSCursorFrameResizePositionBottomLeft : NSCursorFrameResizePositionBottomRight)
-            : bottom < 8 ? NSCursorFrameResizePositionBottom : left < 8 ? NSCursorFrameResizePositionLeft : NSCursorFrameResizePositionRight;
+        NSCursorFrameResizePosition position;
+        if (corner) position = self.bottomPlacement
+            ? (left < 24 ? NSCursorFrameResizePositionTopLeft : NSCursorFrameResizePositionTopRight)
+            : (left < 24 ? NSCursorFrameResizePositionBottomLeft : NSCursorFrameResizePositionBottomRight);
+        else if (vertical < 8) position = self.bottomPlacement ? NSCursorFrameResizePositionTop : NSCursorFrameResizePositionBottom;
+        else position = left < 8 ? NSCursorFrameResizePositionLeft : NSCursorFrameResizePositionRight;
         return [NSCursor frameResizeCursorFromPosition:position inDirections:NSCursorFrameResizeDirectionsAll];
     }
-    return bottom < 8 && !corner ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor;
+    return vertical < 8 && !corner ? NSCursor.resizeUpDownCursor : NSCursor.resizeLeftRightCursor;
 }
 
 - (void)updateMousePassthrough {
@@ -710,7 +737,7 @@ static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotK
     }
     if (silence.length) {
         OSStatus result = status == noErr ? registerShortcut(silence, silenceShortcutID, &_silenceHotKey) : status;
-        if (result != noErr) self.silenceShortcutError = [NSString stringWithFormat:@"Could not register silence shortcut %@ (%d)", silence, (int)result];
+        if (result != noErr) self.silenceShortcutError = [NSString stringWithFormat:@"Could not register message bar actions shortcut %@ (%d)", silence, (int)result];
     }
     [self publishShortcutStatus];
 }
@@ -724,9 +751,9 @@ static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotK
     [self beginKeyboardFocusWithPresentation:@{@"type":@"keyboard_focus", @"active":@YES}];
 }
 
-- (void)showSilencePicker {
+- (void)showBarActions {
     if (!self.ready) return;
-    NSDictionary *presentation = @{@"type":@"silence_picker", @"release_focus":@(!self.panel.keyboardFocus)};
+    NSDictionary *presentation = @{@"type":@"bar_actions", @"release_focus":@(!self.panel.keyboardFocus)};
     if (self.panel.isKeyWindow && self.panel.keyboardFocus) [self push:presentation];
     else [self beginKeyboardFocusWithPresentation:presentation];
 }

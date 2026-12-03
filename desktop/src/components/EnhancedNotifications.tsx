@@ -146,7 +146,12 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
       </select></label>
       <label>Position<select value={settings.placement} onChange={e => change({ placement: e.target.value as EnhancedNotificationSettings["placement"] })}>
         <option value="notch">Notch, with right column fallback</option><option value="right">Right column</option>
+        <option value="corner">Corner</option>
         {settings.position && <option value="custom">Dragged position</option>}
+      </select></label>
+      <label>Move corner<select value={settings.move_corner ?? "top_right"} onChange={e => change({ move_corner: e.target.value as EnhancedNotificationSettings["move_corner"] })}>
+        <option value="top_left">Top left</option><option value="top_right">Top right</option>
+        <option value="bottom_left">Bottom left</option><option value="bottom_right">Bottom right</option>
       </select></label>
       <label>Focus / Do Not Disturb<select value={settings.focus} onChange={e => change({ focus: e.target.value as EnhancedNotificationSettings["focus"] })}>
         <option value="follow">Follow macOS</option><option value="independent">Independent of macOS Focus</option>
@@ -160,7 +165,7 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
       <label>Idle time before mobile delivery (seconds)<input type="number" min={10} max={3600} value={settings.idle_seconds ?? 60}
         onChange={e => { const seconds = Number(e.target.value); if (seconds >= 10 && seconds <= 3600) change({ idle_seconds: seconds }) }} /></label>
       <label>Focus message bar shortcut<input aria-label="Focus message bar shortcut" defaultValue={settings.focus_shortcut ?? "Ctrl+Alt+w"} onBlur={e => change({ focus_shortcut: e.target.value })} /></label>
-      <label>Silence message bar shortcut<input aria-label="Silence message bar shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+b"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
+      <label>Message bar actions shortcut<input aria-label="Message bar actions shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+b"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
       <div className="nfn-options">
         <label className="checkbox-label"><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} />Require agent identification</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} />Keyboard hints (double Option while the bar is focused)</label>

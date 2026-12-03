@@ -9,6 +9,7 @@ pub struct NfnSettings {
     pub card_handle_commands: std::collections::BTreeMap<String, Vec<String>>,
     pub delivery: String,
     pub placement: String,
+    pub move_corner: NfnCorner,
     pub focus: String,
     pub display: String,
     pub position: Option<NfnPosition>,
@@ -32,6 +33,7 @@ impl Default for NfnSettings {
             card_handle_commands: Default::default(),
             delivery: "enhanced".into(),
             placement: "notch".into(),
+            move_corner: NfnCorner::default(),
             focus: "follow".into(),
             display: "primary".into(),
             position: None,
@@ -83,7 +85,7 @@ impl NfnSettings {
         }
         for (name, binding) in [
             ("Focus", &self.focus_shortcut),
-            ("Silence", &self.silence_shortcut),
+            ("Message bar actions", &self.silence_shortcut),
         ] {
             if binding.is_empty() {
                 continue;
@@ -103,7 +105,7 @@ impl NfnSettings {
             }
         }
         if !["enhanced", "native", "both"].contains(&self.delivery.as_str())
-            || !["notch", "right", "custom"].contains(&self.placement.as_str())
+            || !["notch", "right", "custom", "corner"].contains(&self.placement.as_str())
             || !["follow", "independent"].contains(&self.focus.as_str())
             || !(2..=120).contains(&self.preview_seconds)
             || !(10..=3600).contains(&self.idle_seconds)
@@ -120,6 +122,16 @@ impl NfnSettings {
         }
         Ok(())
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NfnCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

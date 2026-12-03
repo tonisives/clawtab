@@ -120,6 +120,22 @@ mod tests {
     }
 
     #[test]
+    fn move_corner_defaults_and_validates() {
+        use crate::nfn::NfnCorner;
+
+        let defaults = NfnSettings::default();
+        assert_eq!(defaults.move_corner, NfnCorner::TopRight);
+        let changed = parse("placement: corner\nmove_corner: bottom_left", &defaults).unwrap();
+        assert_eq!(changed.placement, "corner");
+        assert_eq!(changed.move_corner, NfnCorner::BottomLeft);
+        assert_eq!(
+            parse(&serde_yml::to_string(&changed).unwrap(), &defaults).unwrap(),
+            changed
+        );
+        assert!(parse("move_corner: center", &defaults).is_err());
+    }
+
+    #[test]
     fn partial_yaml_preserves_preferences_and_rejects_mistakes() {
         let current = NfnSettings {
             sound: false,

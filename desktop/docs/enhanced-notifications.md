@@ -95,7 +95,8 @@ Applying a partial file preserves unspecified values. Invalid values and unknown
 
 ```yaml
 delivery: enhanced       # enhanced, native, both
-placement: notch         # notch, right, custom
+placement: notch         # notch, right, corner, custom
+move_corner: top_right   # top_left, top_right, bottom_left, bottom_right
 focus: follow            # follow, independent
 display: primary         # primary, built_in, pointer, or a display ID
 preview_seconds: 8       # 2–120; status updates only
@@ -114,7 +115,13 @@ Dragging sets `placement: custom`, records the display ID, and saves `position: 
 
 Click the ClawTab icon in the macOS menu bar to show or hide the bar or open **Settings**. **Show Bar** opens the latest pending notification or the collapsed bar when the queue is empty. **Hide Bar** leaves messages pending. A new notification can open the bar again.
 
-Press **Ctrl+Alt+B** from any app to open **Silence messages** in the message bar. Press Enter for one hour, or use the arrow keys to choose 15 minutes or the rest of today. Choose **Resume messages** to end silence early. Change the key in **Notifications → Shortcuts**.
+Press **Ctrl+Alt+B** from any app to open the message bar actions.
+
+- **H** hides the bar. Pending messages stay in the queue.
+- **M** moves the bar to the top right by default. Choose any corner under **Notifications → Appearance → Move corner**.
+- **S** or **Enter** silences messages for the selected duration. One hour is selected when the view opens. Use the arrow keys to choose 15 minutes or the rest of today.
+
+Choose **Resume messages** to end silence early. Change **Message bar actions shortcut** under **Notifications → Shortcuts**.
 
 Press **O** on a focused message to open its destination. If an **Open** menu appears, press **O** again to choose **Agent** when available.
 

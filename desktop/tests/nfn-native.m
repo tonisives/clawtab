@@ -266,7 +266,7 @@ static void selectMenuItem(NSMenu *menu, NSString *title) {
     [menu performActionForItemAtIndex:index];
 }
 
-static void sendSilenceHotKey(void) {
+static void sendBarActionsHotKey(void) {
     if (!surface.focusHotKey || !surface.silenceHotKey) {
         fprintf(stderr, "Message bar hotkeys did not register\n"); exit(1);
     }
@@ -276,7 +276,37 @@ static void sendSilenceHotKey(void) {
     if (status == noErr) status = SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, sizeof(hotKey), &hotKey);
     if (status == noErr) status = SendEventToEventTarget(event, GetApplicationEventTarget());
     if (event) ReleaseEvent(event);
-    if (status != noErr) { fprintf(stderr, "Silence hotkey failed (%d)\n", (int)status); exit(1); }
+    if (status != noErr) { fprintf(stderr, "Message bar actions hotkey failed (%d)\n", (int)status); exit(1); }
+}
+
+static void verifyCorners(NSArray<NSString *> *corners, NSDictionary *originalSettings, void (^finish)(void)) {
+    NSString *corner = corners.firstObject;
+    if (!corner) {
+        surface.settings = originalSettings;
+        [surface positionWidth:surface.surfaceWidth height:surface.surfaceHeight];
+        finish();
+        return;
+    }
+    NSMutableDictionary *settings = [originalSettings mutableCopy];
+    settings[@"placement"] = @"corner"; settings[@"move_corner"] = corner;
+    surface.settings = settings;
+    [surface positionWidth:surface.surfaceWidth height:surface.surfaceHeight];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        NSRect available = [surface selectedScreen].visibleFrame, frame = [surface surfaceFrame], canvas = surface.panel.frame;
+        CGFloat x = [corner hasSuffix:@"_left"] ? NSMinX(frame) - NSMinX(available) : NSMaxX(available) - NSMaxX(frame);
+        CGFloat y = [corner hasPrefix:@"bottom_"] ? NSMinY(frame) - NSMinY(available) : NSMaxY(available) - NSMaxY(frame);
+        if (fabs(x - 16) > 1 || fabs(y - 12) > 1 || !NSContainsRect(available, frame)) {
+            fprintf(stderr, "Native message bar is outside its corner %s: x=%.0f y=%.0f\n", corner.UTF8String, x, y); exit(1);
+        }
+        NSString *script = @"(() => { const {left, top} = document.querySelector('#surface').getBoundingClientRect(); return [left, top]; })()";
+        [surface.web evaluateJavaScript:script completionHandler:^(NSArray<NSNumber *> *bounds, NSError *error) {
+            if (error || bounds.count != 2 || fabs(bounds[0].doubleValue - (NSMinX(frame) - NSMinX(canvas))) > 1
+                || fabs(bounds[1].doubleValue - (NSMaxY(canvas) - NSMaxY(frame))) > 1) {
+                fprintf(stderr, "WebKit and native placement differ in %s\n", corner.UTF8String); exit(1);
+            }
+            verifyCorners([corners subarrayWithRange:NSMakeRange(1, corners.count - 1)], originalSettings, finish);
+        }];
+    });
 }
 
 static void verifySilenceApplied(void (^finish)(void)) {
@@ -294,7 +324,7 @@ static void verifySilenceApplied(void (^finish)(void)) {
             || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOff) {
             fprintf(stderr, "Resume Messages did not clear the active silence\n"); exit(1);
         }
-        printf("Native silence picker checks passed.\n");
+        printf("Native message bar actions and silence checks passed.\n");
         finish();
     });
 }
@@ -304,9 +334,9 @@ static void verifySilencePicker(void (^finish)(void)) {
     if (silence.numberOfItems != 3 || ![silence itemWithTitle:@"15 Minutes"] || ![silence itemWithTitle:@"Rest of Today"]) {
         fprintf(stderr, "Silence menu is missing duration options\n"); exit(1);
     }
-    sendSilenceHotKey();
+    sendBarActionsHotKey();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-        NSString *script = @"document.activeElement.matches('.silence-view [data-silence=\"1h\"]') && document.querySelector('.silence-choices').children.length === 3";
+        NSString *script = @"document.activeElement.matches('.bar-actions-view [data-silence=\"1h\"]') && document.querySelector('.silence-choices').children.length === 3";
         [surface.web evaluateJavaScript:script completionHandler:^(id selected, NSError *error) {
             if (error || ![selected boolValue] || !surface.panel.visible || !surface.panel.isKeyWindow || !surface.panel.keyboardFocus) {
                 fprintf(stderr, "Silence shortcut did not focus the inline picker on one hour\n"); exit(1);
@@ -332,7 +362,7 @@ static void verifyPendingMenuActions(void (^finish)(void)) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
                     [surface.web evaluateJavaScript:@"Boolean(document.querySelector('.card, .queue'))" completionHandler:^(id reopened, NSError *reopenError) {
                         if (reopenError || ![reopened boolValue] || !surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Show Bar did not restore hidden pending messages\n"); exit(1); }
-                        verifySilencePicker(finish);
+                        verifyCorners(@[@"top_right", @"bottom_right", @"bottom_left", @"top_left"], surface.settings, ^{ verifySilencePicker(finish); });
                     }];
                 });
             }];
