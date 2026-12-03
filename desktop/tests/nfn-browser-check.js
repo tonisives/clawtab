@@ -586,6 +586,16 @@
   const actionsView = document.querySelector(".bar-actions-view");
   assert(actionsView.parentElement === document.querySelector("#surface") && getComputedStyle(cardBeforeActions).display === "none", "the actions open inside the message bar");
   assert([...actionsView.querySelectorAll("button[aria-keyshortcuts]:not([hidden]) kbd")].map(key => key.textContent).join("") === "HMS123", "the action and duration buttons show their shortcuts");
+  const todayButton = actionsView.querySelector('.silence-choice[data-silence="today"]');
+  const todayLabel = document.createRange();
+  todayLabel.selectNodeContents(todayButton.querySelector("span"));
+  for (const maxWidth of ["", "370px"]) {
+    actionsView.style.maxWidth = maxWidth;
+    const label = todayLabel.getBoundingClientRect(), key = todayButton.querySelector("kbd").getBoundingClientRect();
+    const bounds = todayButton.getBoundingClientRect();
+    assert(todayLabel.getClientRects().length === 1 && label.left >= bounds.left && label.right <= key.left && key.right <= bounds.right, "Rest of today and its shortcut fit on one line");
+  }
+  actionsView.style.maxWidth = "";
   assert(document.activeElement.dataset.silence === "1h", "the actions start on one hour");
   assert(chooseBarAction("1", { ctrlKey: true }) && chooseBarAction("r"), "modified shortcuts and hidden actions do not run");
   chooseBarAction("ArrowRight");
