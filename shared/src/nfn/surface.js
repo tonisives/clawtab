@@ -2433,8 +2433,8 @@
       const heading = el("div", "settings-heading"), title = el("h1", "", "Message bar");
       title.id = "bar-actions-heading";
       heading.append(title, button("Cancel", () => closeBarActions(), "utility"));
-      const action = (key, label, run) => {
-        const control = button("", run, "utility bar-action");
+      const action = (key, label, run, className = "utility bar-action") => {
+        const control = button("", run, className);
         control.setAttribute("aria-keyshortcuts", key);
         const caption = el("span", "", label), hint = el("kbd", "", key);
         hint.setAttribute("aria-hidden", "true");
@@ -2446,8 +2446,8 @@
       const silence = action("S", "Silence messages", () => setSilence(barActions.duration, view));
       const choices = el("div", "silence-choices");
       choices.setAttribute("role", "group"); choices.setAttribute("aria-label", "Duration");
-      for (const [preset, label] of [["15m", "15 minutes"], ["1h", "1 hour"], ["today", "Rest of today"]]) {
-        const choice = button(label, () => setSilence(preset, view));
+      for (const [key, preset, label] of [["1", "15m", "15 minutes"], ["2", "1h", "1 hour"], ["3", "today", "Rest of today"]]) {
+        const choice = action(key, label, () => setSilence(preset, view), "silence-choice");
         choice.dataset.silence = preset;
         choice.addEventListener("focus", () => {
           barActions.duration = preset;
@@ -2461,7 +2461,7 @@
         const buttons = [...choices.children], index = buttons.indexOf(document.activeElement);
         event.preventDefault(); buttons[(index + step + buttons.length) % buttons.length].focus();
       });
-      view._resume = button("Resume messages", () => setSilence(null, view), "utility silence-resume");
+      view._resume = action("R", "Resume messages", () => setSilence(null, view), "utility silence-resume");
       view._notice = el("div", "notice"); view._notice.setAttribute("role", "status");
       const silenceSection = el("div", "bar-silence");
       silenceSection.append(silence, choices, view._resume);
@@ -2553,7 +2553,7 @@
       const help = el("dl", "shortcut-help");
       for (const [keys, action] of [
         ["Focus shortcut", "Show and focus the bar. Press again to return to your app."],
-        ["Message bar actions", "Press H to hide, M to move, or S to silence."],
+        ["Message bar actions", "H hides, M moves, S silences, and 1–3 apply a duration."],
         ["Option, Option", "Toggle button hints while the bar has focus."],
         ["H / L", "Previous / next message card."],
         ["J / K", "Next / previous list row. Prefix with a count, such as 3j."],
@@ -3241,11 +3241,14 @@
   }));
   document.addEventListener("keydown", event => {
     if (barActions) {
-      if (event.key === "Escape") { event.preventDefault(); closeBarActions(); }
+      if (event.key === "Escape") { event.preventDefault(); closeBarActions(); return; }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
       const key = event.key.toUpperCase();
-      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing && ["H", "M", "S"].includes(key)) {
+      const shortcuts = host.querySelectorAll(".bar-actions-view button[aria-keyshortcuts]:not([hidden])");
+      const control = Array.from(shortcuts).find(button => button.getAttribute("aria-keyshortcuts") === key);
+      if (control) {
         event.preventDefault();
-        if (!event.repeat) host.querySelector(`.bar-action[aria-keyshortcuts="${key}"]`)?.click();
+        if (!event.repeat) control.click();
       }
       return;
     }

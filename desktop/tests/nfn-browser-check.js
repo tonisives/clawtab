@@ -581,12 +581,13 @@
   assert(document.querySelector("h1").textContent === "Job failed", "Escape returns from settings to the same notification");
   const cardBeforeActions = document.querySelector(".card");
   const openBarActions = () => window.nfn.receive({ type: "bar_actions", release_focus: true });
-  const chooseBarAction = key => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const chooseBarAction = (key, modifiers = {}) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }));
   openBarActions();
   const actionsView = document.querySelector(".bar-actions-view");
   assert(actionsView.parentElement === document.querySelector("#surface") && getComputedStyle(cardBeforeActions).display === "none", "the actions open inside the message bar");
-  assert([...actionsView.querySelectorAll("[aria-keyshortcuts]")].map(control => control.getAttribute("aria-keyshortcuts")).join("") === "HMS", "the three actions advertise their single-key shortcuts");
+  assert([...actionsView.querySelectorAll("button[aria-keyshortcuts]:not([hidden]) kbd")].map(key => key.textContent).join("") === "HMS123", "the action and duration buttons show their shortcuts");
   assert(document.activeElement.dataset.silence === "1h", "the actions start on one hour");
+  assert(chooseBarAction("1", { ctrlKey: true }) && chooseBarAction("r"), "modified shortcuts and hidden actions do not run");
   chooseBarAction("ArrowRight");
   window.nfn.receive(window.fixture.snapshot());
   assert(document.activeElement.dataset.silence === "today", "arrow keys change the duration and a snapshot preserves the selection");
@@ -600,10 +601,15 @@
   assert(document.querySelector("#surface").classList.contains("empty") && !window.fixture.settings.silence, "H hides the message bar without silencing it");
   window.nfn.receive({ type: "latest" });
   assert(document.querySelector("h1").textContent === "Job failed", "H leaves pending messages available");
-  openBarActions(); chooseBarAction("ArrowLeft"); chooseBarAction("s"); await sleep(30);
-  assert(document.querySelector("#surface").classList.contains("empty") && window.fixture.settings.silence?.preset === "15m", "S applies the selected duration");
-  delete window.fixture.settings.silence;
-  window.nfn.receive(window.fixture.snapshot()); window.nfn.receive({ type: "latest" });
+  for (const [key, preset] of [["s", "15m"], ["1", "15m"], ["2", "1h"], ["3", "today"]]) {
+    openBarActions();
+    if (key === "s") chooseBarAction("ArrowLeft");
+    chooseBarAction(key); await sleep(30);
+    assert(document.querySelector("#surface").classList.contains("empty") && window.fixture.settings.silence?.preset === preset, `${key} applies ${preset} of silence`);
+    openBarActions(); chooseBarAction("r"); await sleep(30);
+    assert(!window.fixture.settings.silence && !document.querySelector(".bar-actions-view"), "R resumes messages and closes the actions");
+  }
+  window.nfn.receive({ type: "latest" });
   const counter = document.querySelector(".count").getBoundingClientRect(), chevron = document.querySelector(".nav-step").getBoundingClientRect();
   assert(Math.abs(counter.top + counter.height / 2 - chevron.top - chevron.height / 2) < 1, "the count and chevrons share a vertical center");
   document.querySelector(".top").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
