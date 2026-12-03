@@ -21,6 +21,7 @@
   let menu = null;
   let queueReturnId = null;
   let settingsOpen = false, settingsBusy = false, settingsReturnExpanded = false, settingsReturnMenu = null;
+  let silencePicker = null;
   const pendingCopies = new Map();
   let copySequence = 0;
   let copiedNoticeTimer = null;
@@ -634,7 +635,7 @@
         (Math.abs(before.width - after.width) > 1 || Math.abs(before.height - after.height) > 1)) {
       // Keep text at its final reading width while the surrounding shape grows.
       // Reflowing every animation frame makes the controls and output jump.
-      for (const node of host.querySelectorAll(":scope > .top, :scope > .card, :scope > .queue, :scope > .notification-settings, :scope > .todo-view, :scope > .menu-overlay")) {
+      for (const node of host.querySelectorAll(":scope > .top, :scope > .card, :scope > .queue, :scope > .notification-settings, :scope > .todo-view, :scope > .menu-overlay, :scope > .silence-view")) {
         node.style.width = `${after.width - (placement === "notch" ? 0 : 2)}px`;
         if (fadeContent && !node.classList.contains("top") && !node.classList.contains("card")) {
           const fade = node.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: 60, fill: "backwards" });
@@ -673,7 +674,7 @@
     size();
   }
   function fitReviewHeight() {
-    if (!card?.matches(".social-card, .stack-card") || snapshot.remote || resizedSize || layoutAnimation || details || menu || queue || settingsOpen || todosOpen) return;
+    if (!card?.matches(".social-card, .stack-card") || snapshot.remote || resizedSize || layoutAnimation || details || menu || queue || settingsOpen || todosOpen || silencePicker) return;
     const body = card._body;
     host.style.height = "";
     const needed = Math.ceil(host.getBoundingClientRect().height + body.scrollHeight - body.clientHeight + card.scrollHeight - card.clientHeight);
@@ -730,7 +731,7 @@
     if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; remaining = Math.max(0, remaining - (performance.now() - timerStarted)); }
   }
   function resumeTimer() {
-    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer) return;
+    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer || silencePicker) return;
     const record = records.get(current);
     if (record?.request.template !== "update") return;
     if (record.request.data?.event === "agent_alert" && pending(record)) return;
@@ -745,6 +746,7 @@
     }
     if (!finished) reviewVersion++;
     if (typeof keepVisible !== "boolean") keepVisible = explicitOpen && !pendingCount();
+    silencePicker = null;
     finishResize(); resizedSize = null; resizeRightOffset = 0;
     leaveSettings(); todosOpen = false;
     presented = false; explicitOpen = keepVisible === true; native({ native: "presentation", active: explicitOpen });
@@ -837,7 +839,7 @@
     finally { navigating = false; }
   }
   function startContext() {
-    if (!details || !current || queue || settingsOpen || document.hidden) return;
+    if (!details || !current || queue || settingsOpen || silencePicker || document.hidden) return;
     refreshContext(true);
     if (!logTimer) logTimer = setInterval(refreshContext, 1000);
   }
@@ -2232,7 +2234,7 @@
     panel.style.bottom = `${nativeFooter ? 8 : Math.max(0, bounds.bottom - anchor.top + 8)}px`;
   }
   function fitOpenMenuHeight() {
-    if (snapshot.remote || layoutAnimation) return;
+    if (snapshot.remote || layoutAnimation || silencePicker) return;
     const overlay = host.querySelector(".open-overlay"), panel = overlay?.querySelector(".open-menu");
     const trigger = card?._openSession;
     if (!panel || !trigger) return;
@@ -2276,7 +2278,7 @@
           const context = openContext; menu = null; render();
           focusSession(context.record.id, { op: "focus", id: context.record.id, ...(context.item ? { card_id: context.item.id } : {}) });
         }, "utility menu-link") : externalLink(option.label, option.url, "menu-link");
-        if (option.kind === "agent") action.setAttribute("aria-keyshortcuts", "O");
+        if (option.kind === "agent" && !snapshot.remote && !preview) action.setAttribute("aria-keyshortcuts", "O");
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none");
         svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "2");
@@ -2384,13 +2386,62 @@
     const silence = snapshot.settings?.silence;
     return silence && silence.until > Date.now() ? silence : null;
   }
-  async function toggleSilence(preset, view) {
-    if (!preset || activeSilence()?.preset === preset) {
-      if (await saveSettings({ silence: null }, view)) { hiddenByUser = false; render(); }
-      return;
-    }
+  function toggleSilence(preset, view) {
+    return setSilence(activeSilence()?.preset === preset ? null : preset, view);
+  }
+  async function setSilence(preset, view) {
     const until = preset === "today" ? new Date().setHours(24, 0, 0, 0) : Date.now() + (preset === "1h" ? 60 : 15) * 60000;
-    if (await saveSettings({ silence: { preset, until } }, view)) hideBar();
+    if (!await saveSettings({ silence: preset ? { preset, until } : null }, view)) return;
+    if (preset) hideBar();
+    else {
+      hiddenByUser = false;
+      if (silencePicker) closeSilencePicker();
+      else render();
+    }
+  }
+  function showSilencePicker(releaseFocus) {
+    if (snapshot.remote || preview || silencePicker) return;
+    const previousFocus = document.activeElement;
+    finishResize(); clearTimeout(completionTimer); pauseTimer(); stopContext();
+    silencePicker = { previousFocus, releaseFocus };
+    native({ native: "presentation", active: true });
+    render();
+    host.querySelector('.silence-view [data-silence="1h"]').focus({ preventScroll: true });
+    refreshHints();
+  }
+  function closeSilencePicker(restoreFocus = true) {
+    const { previousFocus, releaseFocus } = silencePicker;
+    silencePicker = null;
+    native({ native: "presentation", active: explicitOpen || presented });
+    if (releaseFocus) native({ native: "keyboard_exit", restore: restoreFocus });
+    render(); startContext(); resumeTimer();
+    if (!releaseFocus && restoreFocus) previousFocus?.focus({ preventScroll: true });
+  }
+  function renderSilencePicker() {
+    let view = host.querySelector(".silence-view");
+    if (!view) {
+      view = el("section", "silence-view");
+      view.setAttribute("aria-labelledby", "silence-heading");
+      const heading = el("div", "settings-heading"), title = el("h1", "", "Silence messages");
+      title.id = "silence-heading";
+      heading.append(title, button("Cancel", () => closeSilencePicker(), "utility"));
+      const choices = el("div", "silence-choices");
+      choices.setAttribute("role", "group"); choices.setAttribute("aria-label", "Duration");
+      for (const [preset, label] of [["15m", "15 minutes"], ["1h", "1 hour"], ["today", "Rest of today"]]) {
+        const choice = button(label, () => setSilence(preset, view));
+        choice.dataset.silence = preset; choices.append(choice);
+      }
+      choices.addEventListener("keydown", event => {
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+        const buttons = [...choices.children], index = buttons.indexOf(document.activeElement);
+        event.preventDefault(); buttons[(index + step + buttons.length) % buttons.length].focus();
+      });
+      view._resume = button("Resume messages", () => setSilence(null, view), "utility silence-resume");
+      view._notice = el("div", "notice"); view._notice.setAttribute("role", "status");
+      view.append(heading, choices, view._resume, view._notice); host.prepend(view);
+    }
+    view._resume.hidden = !activeSilence();
   }
   function renderSettings() {
     let view = host.querySelector(".notification-settings");
@@ -2497,7 +2548,7 @@
     }
     for (const panel of view.querySelectorAll("[data-settings-panel]")) panel.hidden = panel.dataset.settingsPanel !== settingsTab;
     if (shortcutError) view._notice.textContent = shortcutError;
-    const values = { delivery: "enhanced", placement: "notch", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", silence_shortcut: "Ctrl+Alt+h", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
+    const values = { delivery: "enhanced", placement: "notch", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", silence_shortcut: "Ctrl+Alt+b", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
     const display = view.querySelector('[data-setting="display"]');
     const displays = [["primary", "Primary display"], ["built_in", "Built-in display"], ["pointer", "Follow pointer"], ...(snapshot.platform?.displays || []).map(item => [item.id, item.name])];
     if (!displays.some(([id]) => id === values.display)) displays.push([values.display, "Saved display"]);
@@ -2526,7 +2577,7 @@
     return view;
   }
   function canResize() {
-    return current && !queue && !settingsOpen && !todosOpen && !preview && !snapshot.remote;
+    return current && !queue && !settingsOpen && !todosOpen && !silencePicker && !preview && !snapshot.remote;
   }
   function applyResizedSize() {
     const active = canResize() && resizedSize;
@@ -2657,10 +2708,20 @@
     // The native east-edge limit follows the animated width. It affects the
     // next manual drag, not this transition's destination.
     const { max_width_e, native_resize, ...layoutGeometry } = geometry;
-    const signature = JSON.stringify([current, expanded, details, queue, settingsOpen, todosOpen, menu, replyStates.get(current), resizedSize, layoutGeometry, snapshot.visible, records.get(current)?.request]);
+    const signature = JSON.stringify(silencePicker ? ["silence", layoutGeometry, Boolean(activeSilence())]
+      : [current, expanded, details, queue, settingsOpen, todosOpen, menu, replyStates.get(current), resizedSize, layoutGeometry, snapshot.visible, records.get(current)?.request]);
     const continuingAnimation = layoutAnimation && signature === renderedLayout;
     if (!continuingAnimation) stopAnimation();
     renderedLayout = signature;
+    if (silencePicker) {
+      host.className = `${placement} expanded silence-open`;
+      applyResizedSize();
+      renderSilencePicker();
+      if (!animate) size(); else if (!continuingAnimation) animateLayout(before);
+      syncNativePointerHover();
+      return;
+    }
+    host.querySelector(".silence-view")?.remove();
     const count = pendingCount();
     if (!presented && !hiddenByUser && current && records.has(current) && (snapshot.visible || explicitOpen) && !preview) {
       presented = true; native({ native: "presentation", active: true });
@@ -2792,9 +2853,13 @@
       setPointerFocus(Boolean(value.active)); syncNativePointerHover(); return;
     }
     if (value.type === "window_focus") {
-      nativeWindowFocus = Boolean(value.active); refreshHints(); return;
+      const lostFocus = nativeWindowFocus && !value.active;
+      nativeWindowFocus = Boolean(value.active);
+      if (silencePicker && lostFocus) closeSilencePicker(false);
+      refreshHints(); return;
     }
     if (value.type === "hide") { hideBar(); return; }
+    if (value.type === "silence_picker") { showSilencePicker(value.release_focus); return; }
     if (value.type === "silence" && !snapshot.remote) {
       toggleSilence(value.preset, host.querySelector(".notification-settings")); return;
     }
@@ -2806,7 +2871,7 @@
       }
       host.tabIndex = -1; host.focus({ preventScroll: true }); render(); return;
     }
-    if (value.type === "keyboard_collapse") { collapse(true); return; }
+    if (value.type === "keyboard_collapse") { if (silencePicker) closeSilencePicker(); else collapse(true); return; }
     if (value.type === "toggle_hints") {
       if (preview || snapshot.remote) return;
       call({ op: "save_settings", patch: { keyboard_hints: !snapshot.settings?.keyboard_hints } })
@@ -2829,6 +2894,7 @@
       clearTimeout(promise.timer); promises.delete(String(value.token));
       if (value.error) promise.reject(new Error(value.error)); else promise.resolve(value.value); return;
     }
+    if (silencePicker && ["open_record", "show", "latest", "settings"].includes(value.type)) closeSilencePicker();
     if (value.type === "open_record" && typeof value.id === "string") {
       const version = ++reviewVersion;
       hiddenByUser = false; explicitOpen = true;
@@ -2953,7 +3019,7 @@
     hovering = active;
     host.dataset.pointerActive = String(Boolean(active && !snapshot.remote && !preview));
     if (active) pauseTimer(); else resumeTimer();
-    if (entered && snapshot.settings?.hover_expand && current && !expanded) openRecord(current);
+    if (entered && snapshot.settings?.hover_expand && current && !expanded && !silencePicker) openRecord(current);
   }
   function syncFocusAppearance(active = hasWindowFocus()) {
     const desktop = String(!snapshot.remote && !preview), keyboardActive = String(desktop === "true" && active);
@@ -2997,7 +3063,7 @@
   }
   function refreshHints() {
     syncFocusAppearance();
-    if (!snapshot.settings?.keyboard_hints || snapshot.remote || preview || !hasWindowFocus() || host.classList.contains("empty")) {
+    if (!snapshot.settings?.keyboard_hints || snapshot.remote || preview || silencePicker || !hasWindowFocus() || host.classList.contains("empty")) {
       hintOverlay.replaceChildren(); hintTargets = []; hintLabels = []; hintInput = ""; return;
     }
     const targets = [...host.querySelectorAll('button,input:not([type="hidden"]),textarea,select,summary,a[href],[role="button"]')].filter(node => {
@@ -3144,6 +3210,10 @@
     if (!focused) { native({ native: "text_focus", active: false }); resumeTimer(); }
   }));
   document.addEventListener("keydown", event => {
+    if (silencePicker) {
+      if (event.key === "Escape") { event.preventDefault(); closeSilencePicker(); }
+      return;
+    }
     if (handleCardShortcut(event)) return;
     if (handleNavigationKey(event)) return;
     if (handleHintKey(event)) return;
@@ -3167,6 +3237,7 @@
     node.dataset.pageId = record.id;
     return { node, details: showDetails };
   }, outsideClick() {
+    if (silencePicker) { closeSilencePicker(false); return; }
     const request = records.get(current)?.request;
     if (!expanded && request?.template === "update" && request.data?.event !== "agent_alert") collapse();
   }, setPlacement(value) {

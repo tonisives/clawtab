@@ -559,7 +559,7 @@
   assert(window.fixture.settings.idle_seconds === 120 && idle.min === "10" && idle.max === "3600", "idle duration saves with the supported limits");
   click("Shortcuts");
   assert(!document.querySelector('[data-settings-panel="shortcuts"]').hidden && document.querySelector(".shortcut-help").textContent.includes("3j") && document.querySelector('[data-setting="keyboard_hints"]').getClientRects().length, "the claw menu Shortcuts tab exposes hints, global focus settings and navigation help");
-  assert(document.querySelector('[data-setting="silence_shortcut"]').value === "Ctrl+Alt+h", "the Shortcuts tab shows the default silence shortcut");
+  assert(document.querySelector('[data-setting="silence_shortcut"]').value === "Ctrl+Alt+b", "the Shortcuts tab shows the default silence shortcut");
   click("Appearance");
   const settingsSegments = [...document.querySelector('.settings-tabs').querySelectorAll('button')];
   assert(document.querySelector('.settings-tabs.segmented-control') && settingsSegments.every(node => Math.abs(node.getBoundingClientRect().width - settingsSegments[0].getBoundingClientRect().width) < 1) && getComputedStyle(settingsSegments[1]).borderRadius === '0px', "message settings use the same equal-width joined segment style");
@@ -575,6 +575,16 @@
   assert(!buttons().some(button => button.textContent === "Done") && document.querySelector(".close-bar"), "settings has Close bar instead of Done");
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   assert(document.querySelector("h1").textContent === "Job failed", "Escape returns from settings to the same notification");
+  const cardBeforeSilence = document.querySelector(".card");
+  window.nfn.receive({ type: "silence_picker", release_focus: true });
+  const silenceView = document.querySelector(".silence-view");
+  assert(silenceView.parentElement === document.querySelector("#surface") && getComputedStyle(cardBeforeSilence).display === "none", "silence opens a dedicated view inside the message bar");
+  assert(document.activeElement.dataset.silence === "1h", "the silence picker starts on one hour");
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  window.nfn.receive(window.fixture.snapshot());
+  assert(document.activeElement.dataset.silence === "today", "arrow keys change the duration and a snapshot preserves the selection");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  assert(!document.querySelector(".silence-view") && document.querySelector(".card") === cardBeforeSilence && !window.fixture.settings.silence, "Escape restores the card without silencing");
   const counter = document.querySelector(".count").getBoundingClientRect(), chevron = document.querySelector(".nav-step").getBoundingClientRect();
   assert(Math.abs(counter.top + counter.height / 2 - chevron.top - chevron.height / 2) < 1, "the count and chevrons share a vertical center");
   document.querySelector(".top").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));

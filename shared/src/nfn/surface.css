@@ -248,6 +248,13 @@ select, input { min-width: 0; border: 1px solid #333; border-radius: 6px; backgr
 .notification-settings { padding: 12px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .settings-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .settings-heading button { font-size: 12px; border-radius: 20px; }
+#surface.silence-open { width: 400px; }
+#surface.silence-open > :not(.silence-view) { display: none; }
+.silence-view { width: 100%; padding: 12px; overflow-y: auto; }
+.silence-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.silence-choices button { min-height: 40px; padding: 6px 8px; border-radius: 9999px; }
+.silence-choices button:focus { color: #c4cdf6; background: #7986cb30; border-color: var(--accent); }
+.silence-resume { margin-top: 8px; }
 .settings-fields { display: flex; flex-direction: column; gap: 12px; }
 .settings-tabs { margin: 0 0 16px; }
 .silence-row { margin-bottom: 12px; }

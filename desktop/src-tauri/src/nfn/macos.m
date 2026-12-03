@@ -159,7 +159,6 @@ static void setResizeCursor(NSCursor *cursor) {
 @property NSArray<NSString *> *registeredShortcuts;
 @property NSString *focusShortcutError;
 @property NSString *silenceShortcutError;
-@property BOOL silenceMenuOpen;
 @property id keyboardMonitor;
 @property NSTimeInterval optionPressedAt;
 @property NSTimeInterval optionReleasedAt;
@@ -189,8 +188,9 @@ static void setResizeCursor(NSCursor *cursor) {
 @property BOOL screenLocked;
 @property NSDictionary *pendingPresentation;
 - (void)toggleKeyboardFocus;
-- (void)showSilenceMenu;
+- (void)showSilencePicker;
 - (void)beginKeyboardFocus;
+- (void)beginKeyboardFocusWithPresentation:(NSDictionary *)presentation;
 - (void)endKeyboardFocus:(BOOL)restore;
 @end
 
@@ -219,7 +219,7 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
     OSStatus status = GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hotKey), NULL, &hotKey);
     if (status != noErr || hotKey.signature != hotKeySignature) return eventNotHandledErr;
     if (hotKey.id == focusShortcutID) [surface toggleKeyboardFocus];
-    else if (hotKey.id == silenceShortcutID) [surface showSilenceMenu];
+    else if (hotKey.id == silenceShortcutID) [surface showSilencePicker];
     else return eventNotHandledErr;
     return noErr;
 }
@@ -407,16 +407,6 @@ static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef eve
                    action:visible ? @selector(hideNotifications:) : @selector(openNotifications:) keyEquivalent:@""].target = self;
     [menu addItemWithTitle:@"Silence" action:nil keyEquivalent:@""].submenu = [self silenceMenu];
     [menu addItemWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@""].target = self;
-}
-- (void)showSilenceMenu {
-    if (!self.ready || self.screenLocked || self.screenSleeping || self.silenceMenuOpen) return;
-    NSScreen *screen = [self selectedScreen];
-    if (!screen) return;
-    NSRect frame = screen.visibleFrame;
-    NSMenu *menu = [self silenceMenu];
-    self.silenceMenuOpen = YES;
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMaxX(frame) - menu.size.width - 8, NSMaxY(frame) - 4) inView:nil];
-    self.silenceMenuOpen = NO;
 }
 - (void)openNotifications:(id)sender { [self push:@{@"type":@"latest"}]; }
 - (void)hideNotifications:(id)sender { [self push:@{@"type":@"hide"}]; }
@@ -700,7 +690,7 @@ static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotK
 
 - (void)configureShortcuts {
     NSString *focus = self.settings[@"focus_shortcut"] ?: @"Ctrl+Alt+w";
-    NSString *silence = self.settings[@"silence_shortcut"] ?: @"Ctrl+Alt+h";
+    NSString *silence = self.settings[@"silence_shortcut"] ?: @"Ctrl+Alt+b";
     NSArray *bindings = @[focus, silence];
     if ([bindings isEqual:self.registeredShortcuts]) return;
     if (self.focusHotKey) { UnregisterEventHotKey(self.focusHotKey); self.focusHotKey = NULL; }
@@ -731,11 +721,22 @@ static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotK
 }
 
 - (void)beginKeyboardFocus {
+    [self beginKeyboardFocusWithPresentation:@{@"type":@"keyboard_focus", @"active":@YES}];
+}
+
+- (void)showSilencePicker {
+    if (!self.ready) return;
+    NSDictionary *presentation = @{@"type":@"silence_picker", @"release_focus":@(!self.panel.keyboardFocus)};
+    if (self.panel.isKeyWindow && self.panel.keyboardFocus) [self push:presentation];
+    else [self beginKeyboardFocusWithPresentation:presentation];
+}
+
+- (void)beginKeyboardFocusWithPresentation:(NSDictionary *)presentation {
     if (self.screenLocked || self.screenSleeping) return;
     if (!self.panel.keyboardFocus) self.previousApplication = NSWorkspace.sharedWorkspace.frontmostApplication;
     self.panel.keyboardFocus = YES;
     self.notificationsVisible = YES;
-    [self push:@{@"type":@"keyboard_focus",@"active":@YES}];
+    [self push:presentation];
     [NSApp activateIgnoringOtherApps:YES];
     [self.panel makeKeyAndOrderFront:nil];
     [self.panel makeFirstResponder:self.web];

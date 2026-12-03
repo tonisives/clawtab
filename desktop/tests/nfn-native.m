@@ -266,57 +266,57 @@ static void selectMenuItem(NSMenu *menu, NSString *title) {
     [menu performActionForItemAtIndex:index];
 }
 
-static NSMenu *openSilenceMenuWithHotKey(void) {
+static void sendSilenceHotKey(void) {
     if (!surface.focusHotKey || !surface.silenceHotKey) {
         fprintf(stderr, "Message bar hotkeys did not register\n"); exit(1);
     }
-    __block NSMenu *opened = nil;
-    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        NSMenu *menu = note.object;
-        if (![menu.title isEqual:@"Silence"]) return;
-        opened = menu;
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), (__bridge CFStringRef)NSEventTrackingRunLoopMode, ^{ [menu cancelTracking]; });
-        CFRunLoopWakeUp(CFRunLoopGetMain());
-    }];
     EventHotKeyID hotKey = {hotKeySignature, silenceShortcutID};
     EventRef event = NULL;
     OSStatus status = CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, GetCurrentEventTime(), kEventAttributeNone, &event);
     if (status == noErr) status = SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, sizeof(hotKey), &hotKey);
     if (status == noErr) status = SendEventToEventTarget(event, GetApplicationEventTarget());
     if (event) ReleaseEvent(event);
-    [NSNotificationCenter.defaultCenter removeObserver:observer];
-    if (status != noErr || !opened) { fprintf(stderr, "Silence hotkey did not open its menu (%d)\n", (int)status); exit(1); }
-    return opened;
+    if (status != noErr) { fprintf(stderr, "Silence hotkey failed (%d)\n", (int)status); exit(1); }
 }
 
-static void verifySilenceMenu(void (^finish)(void)) {
+static void verifySilenceApplied(void (^finish)(void)) {
+    NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
+    NSDictionary *active = [surface activeSilence];
+    NSTimeInterval remaining = [active[@"until"] doubleValue] / 1000 - NSDate.date.timeIntervalSince1970;
+    if (surface.panel.visible || surface.panel.keyboardFocus || !surface.statusItem.button.appearsDisabled || ![active[@"preset"] isEqual:@"1h"]
+        || remaining < 3590 || remaining > 3600 || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOn) {
+        fprintf(stderr, "Enter did not apply one hour of silence or return focus\n"); exit(1);
+    }
+    selectMenuItem(silence, @"Resume Messages");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+        NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
+        if ([surface activeSilence] || surface.statusItem.button.appearsDisabled || [silence itemWithTitle:@"Resume Messages"]
+            || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOff) {
+            fprintf(stderr, "Resume Messages did not clear the active silence\n"); exit(1);
+        }
+        printf("Native silence picker checks passed.\n");
+        finish();
+    });
+}
+
+static void verifySilencePicker(void (^finish)(void)) {
     NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
     if (silence.numberOfItems != 3 || ![silence itemWithTitle:@"15 Minutes"] || ![silence itemWithTitle:@"Rest of Today"]) {
         fprintf(stderr, "Silence menu is missing duration options\n"); exit(1);
     }
-    NSMenu *shortcutMenu = openSilenceMenuWithHotKey();
-    if (![[shortcutMenu.itemArray valueForKey:@"title"] isEqual:[silence.itemArray valueForKey:@"title"]]) {
-        fprintf(stderr, "Silence hotkey did not show the same duration options as the menu bar\n"); exit(1);
-    }
-    selectMenuItem(shortcutMenu, @"1 Hour");
+    sendSilenceHotKey();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-        NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
-        NSDictionary *active = [surface activeSilence];
-        NSTimeInterval remaining = [active[@"until"] doubleValue] / 1000 - NSDate.date.timeIntervalSince1970;
-        if (surface.panel.visible || !surface.statusItem.button.appearsDisabled || ![active[@"preset"] isEqual:@"1h"]
-            || remaining < 3590 || remaining > 3600 || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOn) {
-            fprintf(stderr, "Silence did not hide the bar or mark the selected duration\n"); exit(1);
-        }
-        selectMenuItem(silence, @"Resume Messages");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
-            NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
-            if ([surface activeSilence] || surface.statusItem.button.appearsDisabled || [silence itemWithTitle:@"Resume Messages"]
-                || [silence itemWithTitle:@"1 Hour"].state != NSControlStateValueOff) {
-                fprintf(stderr, "Resume Messages did not clear the active silence\n"); exit(1);
+        NSString *script = @"document.activeElement.matches('.silence-view [data-silence=\"1h\"]') && document.querySelector('.silence-choices').children.length === 3";
+        [surface.web evaluateJavaScript:script completionHandler:^(id selected, NSError *error) {
+            if (error || ![selected boolValue] || !surface.panel.visible || !surface.panel.isKeyWindow || !surface.panel.keyboardFocus) {
+                fprintf(stderr, "Silence shortcut did not focus the inline picker on one hour\n"); exit(1);
             }
-            printf("Native silence menu checks passed.\n");
-            finish();
-        });
+            NSEvent *enter = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:surface.panel.windowNumber
+                context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:kVK_Return];
+            [NSApp sendEvent:enter];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{ verifySilenceApplied(finish); });
+        }];
     });
 }
 
@@ -332,7 +332,7 @@ static void verifyPendingMenuActions(void (^finish)(void)) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{
                     [surface.web evaluateJavaScript:@"Boolean(document.querySelector('.card, .queue'))" completionHandler:^(id reopened, NSError *reopenError) {
                         if (reopenError || ![reopened boolValue] || !surface.panel.visible || !surface.notificationsVisible) { fprintf(stderr, "Show Bar did not restore hidden pending messages\n"); exit(1); }
-                        verifySilenceMenu(finish);
+                        verifySilencePicker(finish);
                     }];
                 });
             }];

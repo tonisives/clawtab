@@ -160,7 +160,7 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
       <label>Idle time before mobile delivery (seconds)<input type="number" min={10} max={3600} value={settings.idle_seconds ?? 60}
         onChange={e => { const seconds = Number(e.target.value); if (seconds >= 10 && seconds <= 3600) change({ idle_seconds: seconds }) }} /></label>
       <label>Focus message bar shortcut<input aria-label="Focus message bar shortcut" defaultValue={settings.focus_shortcut ?? "Ctrl+Alt+w"} onBlur={e => change({ focus_shortcut: e.target.value })} /></label>
-      <label>Silence message bar shortcut<input aria-label="Silence message bar shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+h"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
+      <label>Silence message bar shortcut<input aria-label="Silence message bar shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+b"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
       <div className="nfn-options">
         <label className="checkbox-label"><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} />Require agent identification</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} />Keyboard hints (double Option while the bar is focused)</label>

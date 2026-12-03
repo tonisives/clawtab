@@ -39,7 +39,7 @@ impl Default for NfnSettings {
             hover_expand: false,
             keyboard_hints: false,
             focus_shortcut: "Ctrl+Alt+w".into(),
-            silence_shortcut: "Ctrl+Alt+h".into(),
+            silence_shortcut: "Ctrl+Alt+b".into(),
             sound: true,
             menu_bar_icon: true,
             mobile_when_idle: true,

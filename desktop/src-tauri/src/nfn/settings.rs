@@ -100,7 +100,7 @@ mod tests {
         let defaults = NfnSettings::default();
         assert!(!defaults.keyboard_hints);
         assert_eq!(defaults.focus_shortcut, "Ctrl+Alt+w");
-        assert_eq!(defaults.silence_shortcut, "Ctrl+Alt+h");
+        assert_eq!(defaults.silence_shortcut, "Ctrl+Alt+b");
         let changed = parse(
             "keyboard_hints: true\nfocus_shortcut: Ctrl+Alt+q\nsilence_shortcut: Ctrl+Alt+j",
             &defaults,
