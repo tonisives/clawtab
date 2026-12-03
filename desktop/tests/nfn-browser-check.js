@@ -559,6 +559,7 @@
   assert(window.fixture.settings.idle_seconds === 120 && idle.min === "10" && idle.max === "3600", "idle duration saves with the supported limits");
   click("Shortcuts");
   assert(!document.querySelector('[data-settings-panel="shortcuts"]').hidden && document.querySelector(".shortcut-help").textContent.includes("3j") && document.querySelector('[data-setting="keyboard_hints"]').getClientRects().length, "the claw menu Shortcuts tab exposes hints, global focus settings and navigation help");
+  assert(document.querySelector('[data-setting="silence_shortcut"]').value === "Ctrl+Alt+h", "the Shortcuts tab shows the default silence shortcut");
   click("Appearance");
   const settingsSegments = [...document.querySelector('.settings-tabs').querySelectorAll('button')];
   assert(document.querySelector('.settings-tabs.segmented-control') && settingsSegments.every(node => Math.abs(node.getBoundingClientRect().width - settingsSegments[0].getBoundingClientRect().width) < 1) && getComputedStyle(settingsSegments[1]).borderRadius === '0px', "message settings use the same equal-width joined segment style");
@@ -1574,12 +1575,25 @@
   const openAnchor = document.querySelector('.open-session').getBoundingClientRect(), openMenu = document.querySelector('.open-menu').getBoundingClientRect();
   assert(openMenu.bottom <= openAnchor.top && openAnchor.top - openMenu.bottom <= 10 && Math.abs(openMenu.left-openAnchor.left)<10, 'Open popup is adjacent to its bottom button');
   assert(document.querySelectorAll('.menu-panel a').length === 1 && document.querySelector('.menu-panel a').href === 'https://crm.tonis.dev/second', 'each post has its own configurable safe destinations');
+  assert(!key("o", document.body).defaultPrevented && document.querySelector('.open-menu'), 'O has no target in a menu with only links');
   document.querySelector('.menu-heading .close').click();
   outreach.request.body = 'Updated overview'; window.nfn.receive(window.fixture.snapshot()); await sleep(30);
   assert(document.querySelector('.section-page').textContent.includes('Receipt reminder feedback'), 'snapshot updates preserve the selected post');
   const page = document.querySelector('.section-page');
   page.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true})); await sleep(30);
   assert(document.querySelector('.section-page').textContent.includes('DJ transition feedback'), 'keyboard arrows navigate cards');
+  const agentSnapshot = window.fixture.snapshot();
+  agentSnapshot.settings.keyboard_hints = true;
+  window.nfn.receive(agentSnapshot);
+  assert(key("o", document.body).defaultPrevented && document.querySelector(".open-menu"), 'the first O opens destinations');
+  await sleep(100);
+  assert([...document.querySelectorAll(".keyboard-hint")].some(badge => badge.dataset.target === "Agent" && badge.textContent === "O"), 'Agent gets a fixed O hint alongside links');
+  assert(document.querySelector(".open-session") && ![...document.querySelectorAll(".keyboard-hint")].some(badge => badge.dataset.target === "Open destinations"), 'the menu covers the first O hint');
+  key("o", document.body, { repeat: true });
+  assert(document.querySelector(".open-menu"), 'holding the first O leaves the menu open');
+  assert(key("o", document.body).defaultPrevented, 'the second O selects Agent');
+  await sleep(30);
+  assert(!document.querySelector(".open-menu") && window.fixture.calls.some(command => command.op === "focus" && command.id === outreach.id && command.card_id === "first"), 'O O opens the selected card’s agent');
   function cardTouch(type, x) {
     const event = new Event(type,{bubbles:true,cancelable:true});
     Object.defineProperty(event,'touches',{value:type==='touchend'?[]:[{identifier:1,clientX:x,clientY:100}]});

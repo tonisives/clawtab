@@ -266,12 +266,39 @@ static void selectMenuItem(NSMenu *menu, NSString *title) {
     [menu performActionForItemAtIndex:index];
 }
 
+static NSMenu *openSilenceMenuWithHotKey(void) {
+    if (!surface.focusHotKey || !surface.silenceHotKey) {
+        fprintf(stderr, "Message bar hotkeys did not register\n"); exit(1);
+    }
+    __block NSMenu *opened = nil;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSMenu *menu = note.object;
+        if (![menu.title isEqual:@"Silence"]) return;
+        opened = menu;
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), (__bridge CFStringRef)NSEventTrackingRunLoopMode, ^{ [menu cancelTracking]; });
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }];
+    EventHotKeyID hotKey = {hotKeySignature, silenceShortcutID};
+    EventRef event = NULL;
+    OSStatus status = CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, GetCurrentEventTime(), kEventAttributeNone, &event);
+    if (status == noErr) status = SetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, sizeof(hotKey), &hotKey);
+    if (status == noErr) status = SendEventToEventTarget(event, GetApplicationEventTarget());
+    if (event) ReleaseEvent(event);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    if (status != noErr || !opened) { fprintf(stderr, "Silence hotkey did not open its menu (%d)\n", (int)status); exit(1); }
+    return opened;
+}
+
 static void verifySilenceMenu(void (^finish)(void)) {
     NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
     if (silence.numberOfItems != 3 || ![silence itemWithTitle:@"15 Minutes"] || ![silence itemWithTitle:@"Rest of Today"]) {
         fprintf(stderr, "Silence menu is missing duration options\n"); exit(1);
     }
-    selectMenuItem(silence, @"1 Hour");
+    NSMenu *shortcutMenu = openSilenceMenuWithHotKey();
+    if (![[shortcutMenu.itemArray valueForKey:@"title"] isEqual:[silence.itemArray valueForKey:@"title"]]) {
+        fprintf(stderr, "Silence hotkey did not show the same duration options as the menu bar\n"); exit(1);
+    }
+    selectMenuItem(shortcutMenu, @"1 Hour");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
         NSMenu *silence = [updatedStatusMenu() itemWithTitle:@"Silence"].submenu;
         NSDictionary *active = [surface activeSilence];

@@ -1270,8 +1270,8 @@
     return combined.filter(option => {
       if (!option || typeof option.label !== "string") return false;
       if (option.kind === "agent") {
-        const source = item?.source || record.request.source;
-        return Boolean(source?.pane_id || source?.session_id || source?.agent);
+        if (seen.has("agent") || !(source?.pane_id || source?.session_id || source?.agent)) return false;
+        seen.add("agent"); return true;
       }
       try {
         const url = new URL(option.url);
@@ -2276,6 +2276,7 @@
           const context = openContext; menu = null; render();
           focusSession(context.record.id, { op: "focus", id: context.record.id, ...(context.item ? { card_id: context.item.id } : {}) });
         }, "utility menu-link") : externalLink(option.label, option.url, "menu-link");
+        if (option.kind === "agent") action.setAttribute("aria-keyshortcuts", "O");
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none");
         svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "2");
@@ -2431,6 +2432,7 @@
         ["hover_expand", "Expand on hover", "checkbox"],
         ["keyboard_hints", "Keyboard hints (double Option)", "checkbox"],
         ["focus_shortcut", "Focus shortcut", "text"],
+        ["silence_shortcut", "Silence shortcut", "text"],
         ["sound", "Sound", "checkbox"],
         ["menu_bar_icon", "Menu bar icon", "checkbox"],
         ["require_agent_identity", "Require agent identification", "checkbox"],
@@ -2438,13 +2440,13 @@
         ["idle_seconds", "Idle time before mobile delivery", null],
       ];
       for (const [key, title, options] of fields) {
-        const category = ["keyboard_hints", "focus_shortcut"].includes(key) ? "shortcuts" : ["delivery", "sound", "mobile_when_idle", "idle_seconds"].includes(key) ? "delivery" : "appearance";
+        const category = ["keyboard_hints", "focus_shortcut", "silence_shortcut"].includes(key) ? "shortcuts" : ["delivery", "sound", "mobile_when_idle", "idle_seconds"].includes(key) ? "delivery" : "appearance";
         const form = panels.get(category);
         const row = el("label", "setting-row"), input = el(Array.isArray(options) ? "select" : "input");
         input.dataset.setting = key; input.setAttribute("aria-label", title);
         if (Array.isArray(options)) for (const [value, text] of options) { const option = el("option", "", text); option.value = value; input.append(option); }
         else if (options === "checkbox") input.type = "checkbox";
-        else if (options === "text") { input.type = "text"; input.placeholder = "Ctrl+Alt+w"; }
+        else if (options === "text") { input.type = "text"; }
         else { input.type = "number"; input.min = key === "idle_seconds" ? "10" : "2"; input.max = key === "idle_seconds" ? "3600" : "120"; input.step = "1"; input.required = true; input.title = key === "idle_seconds" ? "Seconds without keyboard or mouse activity before sending to mobile" : "Seconds before a status update collapses"; }
         input.addEventListener("change", () => {
           if (!input.checkValidity()) { view._notice.textContent = input.validationMessage; return; }
@@ -2470,12 +2472,14 @@
       }
       const help = el("dl", "shortcut-help");
       for (const [keys, action] of [
-        ["Global focus shortcut", "Show and focus the bar; press again to collapse and return to your app."],
+        ["Focus shortcut", "Show and focus the bar. Press again to return to your app."],
+        ["Silence shortcut", "Choose how long to hide and silence the bar."],
         ["Option, Option", "Toggle button hints while the bar has focus."],
         ["H / L", "Previous / next message card."],
         ["J / K", "Next / previous list row. Prefix with a count, such as 3j."],
         ["Enter", "Got it on a message card; open the selected message in a list."],
         ["O", "Open the message's session or browser."],
+        ["O, O", "Open Agent when the Open menu has multiple destinations."],
         ["D / R", "Show Details / reply to the agent."],
         ["Command + Enter", "Send the reply."],
         ["V / Space", "Toggle selection mode / check the selected message."],
@@ -2484,7 +2488,7 @@
         ["Home / End", "First / last list row."],
         ["Escape", "Clear a count or search, close settings, or collapse the bar."],
       ]) help.append(el("dt", "", keys), el("dd", "", action));
-      panels.get("shortcuts").append(el("p", "shortcuts-note", "Button hints and local shortcuts work while the bar has keyboard focus. The global focus shortcut works from any app."), help);
+      panels.get("shortcuts").append(el("p", "shortcuts-note", "Focus and Silence work from any app. Leave a field blank to turn off its shortcut."), help);
       view._notice = el("div", "notice settings-notice"); view._notice.setAttribute("role", "status"); view.append(view._notice);
     }
     for (const tab of view.querySelectorAll("[data-settings-tab]")) {
@@ -2493,7 +2497,7 @@
     }
     for (const panel of view.querySelectorAll("[data-settings-panel]")) panel.hidden = panel.dataset.settingsPanel !== settingsTab;
     if (shortcutError) view._notice.textContent = shortcutError;
-    const values = { delivery: "enhanced", placement: "notch", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
+    const values = { delivery: "enhanced", placement: "notch", display: "primary", focus: "follow", preview_seconds: 8, hover_expand: false, keyboard_hints: false, focus_shortcut: "Ctrl+Alt+w", silence_shortcut: "Ctrl+Alt+h", sound: true, menu_bar_icon: true, mobile_when_idle: true, idle_seconds: 60, ...snapshot.settings };
     const display = view.querySelector('[data-setting="display"]');
     const displays = [["primary", "Primary display"], ["built_in", "Built-in display"], ["pointer", "Follow pointer"], ...(snapshot.platform?.displays || []).map(item => [item.id, item.name])];
     if (!displays.some(([id]) => id === values.display)) displays.push([values.display, "Saved display"]);
@@ -2809,7 +2813,16 @@
         .then(result => { snapshot.settings = result.settings; render(); }).catch(error => showError(error));
       return;
     }
-    if (value.type === "shortcut_status") { shortcutError = value.error || ""; if (settingsOpen) render(); return; }
+    if (value.type === "shortcut_status") {
+      const previous = shortcutError;
+      shortcutError = value.error || "";
+      if (settingsOpen && !shortcutError && previous) {
+        const notice = host.querySelector(".settings-notice");
+        if (notice?.textContent === previous) notice.textContent = "";
+      }
+      if (settingsOpen) render();
+      return;
+    }
     if (value.type === "todos") { todoData = value.todos; render(); return; }
     if (value.type === "response") {
       const promise = promises.get(String(value.token)); if (!promise) return;
@@ -2949,7 +2962,7 @@
   }
   function fixedHint(node) {
     if (node.matches('.card [data-action-id="acknowledge"]')) return "Enter";
-    if (node.matches(".open-session")) return "O";
+    if (node.matches('.open-session,.open-menu [aria-keyshortcuts="O"]')) return "O";
     if (node.matches(".details-toggle")) return "D";
     if (node.matches(".reply-toggle")) return "R";
     if (node.matches(".send")) return "Cmd+Enter";
@@ -3036,10 +3049,18 @@
   }
   function handleCardShortcut(event) {
     if (event.defaultPrevented || event.isComposing || snapshot.remote || preview || !hasWindowFocus()
-      || !card || queue || settingsOpen || todosOpen || menu || event.altKey) return false;
+      || !card || queue || settingsOpen || todosOpen || event.altKey) return false;
     const editing = event.target.closest?.('input,textarea,select,[contenteditable="true"]');
     const send = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey;
     if (!send && (editing || event.metaKey || event.ctrlKey)) return false;
+    if (menu) {
+      if (menu !== "open" || event.key.toLowerCase() !== "o") return false;
+      const agent = host.querySelector('.open-menu [aria-keyshortcuts="O"]');
+      if (!agent) return false;
+      event.preventDefault(); hintInput = "";
+      if (!event.repeat) agent.click();
+      return true;
+    }
     let selector;
     if (send) selector = ".send";
     else if (event.key === "Enter" && !event.shiftKey) {

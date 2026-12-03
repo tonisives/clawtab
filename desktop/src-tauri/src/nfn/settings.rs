@@ -100,12 +100,14 @@ mod tests {
         let defaults = NfnSettings::default();
         assert!(!defaults.keyboard_hints);
         assert_eq!(defaults.focus_shortcut, "Ctrl+Alt+w");
+        assert_eq!(defaults.silence_shortcut, "Ctrl+Alt+h");
         let changed = parse(
-            "keyboard_hints: true\nfocus_shortcut: Ctrl+Alt+q",
+            "keyboard_hints: true\nfocus_shortcut: Ctrl+Alt+q\nsilence_shortcut: Ctrl+Alt+j",
             &defaults,
         )
         .unwrap();
         assert!(changed.keyboard_hints);
+        assert_eq!(changed.silence_shortcut, "Ctrl+Alt+j");
         assert_eq!(
             parse(&serde_yml::to_string(&changed).unwrap(), &defaults).unwrap(),
             changed
@@ -113,6 +115,8 @@ mod tests {
         assert!(parse("focus_shortcut: w", &defaults).is_err());
         assert!(parse("focus_shortcut: Ctrl+Alt+wat", &defaults).is_err());
         assert!(parse("focus_shortcut: ''", &defaults).is_ok());
+        assert!(parse("silence_shortcut: h", &defaults).is_err());
+        assert!(parse("silence_shortcut: ''", &defaults).is_ok());
     }
 
     #[test]

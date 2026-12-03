@@ -102,6 +102,7 @@ preview_seconds: 8       # 2–120; status updates only
 hover_expand: false
 keyboard_hints: false
 focus_shortcut: Ctrl+Alt+w
+silence_shortcut: Ctrl+Alt+h
 sound: true
 menu_bar_icon: true      # ClawTab Daemon's menu bar icon
 mobile_when_idle: true
@@ -113,7 +114,9 @@ Dragging sets `placement: custom`, records the display ID, and saves `position: 
 
 Click the ClawTab icon in the macOS menu bar to show or hide the bar or open **Settings**. **Show Bar** opens the latest pending notification or the collapsed bar when the queue is empty. **Hide Bar** leaves messages pending. A new notification can open the bar again.
 
-Under **Silence**, choose 15 minutes, one hour, or the rest of today. Choose **Resume Messages** to end silence early.
+Press **Ctrl+Alt+H** from any app to open **Silence** and choose 15 minutes, one hour, or the rest of today. Choose **Resume Messages** to end silence early. Change the key in **Notifications → Shortcuts**.
+
+Press **O** on a focused message to open its destination. If an **Open** menu appears, press **O** again to choose **Agent** when available.
 
 Use the list icon in the bar for Pending and History. When the queue is empty, click the title to open History. Collapsing History keeps the bar visible. To remove the daemon's menu bar icon, clear **Menu bar icon** in notification settings or set `menu_bar_icon: false`. The settings take effect immediately.
 

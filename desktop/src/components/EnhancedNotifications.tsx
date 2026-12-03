@@ -19,7 +19,7 @@ type Info = {
   auto_yes_panes: string[]
   settings: EnhancedNotificationSettings
   templates: TemplateList
-  platform: { focus_shortcut_error?: string; available: boolean; focused: boolean | null; authorized: boolean | null; displays: { id: string; name: string }[] }
+  platform: { focus_shortcut_error?: string; silence_shortcut_error?: string; available: boolean; focused: boolean | null; authorized: boolean | null; displays: { id: string; name: string }[] }
 }
 
 const surfaceDocument = html.replace("/* NFN_CSS */", css + "\nbody{display:flex;justify-content:center;padding:12px 4px;overflow:auto}#surface{flex-shrink:0;max-width:calc(100vw - 8px)}")
@@ -160,6 +160,7 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
       <label>Idle time before mobile delivery (seconds)<input type="number" min={10} max={3600} value={settings.idle_seconds ?? 60}
         onChange={e => { const seconds = Number(e.target.value); if (seconds >= 10 && seconds <= 3600) change({ idle_seconds: seconds }) }} /></label>
       <label>Focus message bar shortcut<input aria-label="Focus message bar shortcut" defaultValue={settings.focus_shortcut ?? "Ctrl+Alt+w"} onBlur={e => change({ focus_shortcut: e.target.value })} /></label>
+      <label>Silence message bar shortcut<input aria-label="Silence message bar shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+h"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
       <div className="nfn-options">
         <label className="checkbox-label"><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} />Require agent identification</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} />Keyboard hints (double Option while the bar is focused)</label>
@@ -191,6 +192,7 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
       {info?.templates.errors.map(item => <span key={item.path} className="nfn-error">{item.path}: {item.error}</span>)}
     </div>}
     {info?.platform.focus_shortcut_error && <span className="nfn-error" role="status">{info.platform.focus_shortcut_error}</span>}
+    {info?.platform.silence_shortcut_error && <span className="nfn-error" role="status">{info.platform.silence_shortcut_error}</span>}
     {error && <span className="nfn-error" role="status">{error}</span>}
   </div>
 }

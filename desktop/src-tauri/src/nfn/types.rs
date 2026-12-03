@@ -16,6 +16,7 @@ pub struct NfnSettings {
     pub hover_expand: bool,
     pub keyboard_hints: bool,
     pub focus_shortcut: String,
+    pub silence_shortcut: String,
     pub sound: bool,
     pub menu_bar_icon: bool,
     pub mobile_when_idle: bool,
@@ -38,6 +39,7 @@ impl Default for NfnSettings {
             hover_expand: false,
             keyboard_hints: false,
             focus_shortcut: "Ctrl+Alt+w".into(),
+            silence_shortcut: "Ctrl+Alt+h".into(),
             sound: true,
             menu_bar_icon: true,
             mobile_when_idle: true,
@@ -79,8 +81,14 @@ impl NfnSettings {
                 );
             }
         }
-        if !self.focus_shortcut.is_empty() {
-            let binding = self.focus_shortcut.to_ascii_lowercase();
+        for (name, binding) in [
+            ("Focus", &self.focus_shortcut),
+            ("Silence", &self.silence_shortcut),
+        ] {
+            if binding.is_empty() {
+                continue;
+            }
+            let binding = binding.to_ascii_lowercase();
             let parts: Vec<_> = binding.split('+').collect();
             let key = parts.last().copied().unwrap_or("");
             if parts.len() < 2
@@ -89,9 +97,9 @@ impl NfnSettings {
                 })
                 || !(key == "space" || key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric())
             {
-                return Err(
-                    "Focus shortcut must combine modifiers with a letter, digit, or Space".into(),
-                );
+                return Err(format!(
+                    "{name} shortcut must combine modifiers with a letter, digit, or Space"
+                ));
             }
         }
         if !["enhanced", "native", "both"].contains(&self.delivery.as_str())
@@ -768,6 +776,7 @@ pub enum NfnCommand {
 pub struct PlatformState {
     pub available: bool,
     pub focus_shortcut_error: Option<String>,
+    pub silence_shortcut_error: Option<String>,
     pub focused: Option<bool>,
     pub authorized: Option<bool>,
     pub sound_allowed: bool,

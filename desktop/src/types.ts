@@ -183,6 +183,7 @@ export interface EnhancedNotificationSettings {
   hover_expand: boolean;
   keyboard_hints: boolean;
   focus_shortcut: string;
+  silence_shortcut: string;
   sound: boolean;
   menu_bar_icon: boolean;
   mobile_when_idle: boolean;

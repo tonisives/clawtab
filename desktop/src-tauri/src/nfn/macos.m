@@ -154,9 +154,12 @@ static void setResizeCursor(NSCursor *cursor) {
 @property BOOL ready;
 @property NSRunningApplication *previousApplication;
 @property EventHotKeyRef focusHotKey;
+@property EventHotKeyRef silenceHotKey;
 @property EventHandlerRef hotKeyHandler;
-@property NSString *registeredShortcut;
-@property NSString *shortcutError;
+@property NSArray<NSString *> *registeredShortcuts;
+@property NSString *focusShortcutError;
+@property NSString *silenceShortcutError;
+@property BOOL silenceMenuOpen;
 @property id keyboardMonitor;
 @property NSTimeInterval optionPressedAt;
 @property NSTimeInterval optionReleasedAt;
@@ -186,6 +189,7 @@ static void setResizeCursor(NSCursor *cursor) {
 @property BOOL screenLocked;
 @property NSDictionary *pendingPresentation;
 - (void)toggleKeyboardFocus;
+- (void)showSilenceMenu;
 - (void)beginKeyboardFocus;
 - (void)endKeyboardFocus:(BOOL)restore;
 @end
@@ -206,9 +210,17 @@ static void emit(NSDictionary *value) {
     if (data) callback([[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding].UTF8String);
 }
 
-static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, void *context) {
-    (void)next; (void)event; (void)context;
-    [surface toggleKeyboardFocus];
+enum { focusShortcutID = 1, silenceShortcutID = 2 };
+static const OSType hotKeySignature = 'cwnf';
+
+static OSStatus notificationHotKeyHandler(EventHandlerCallRef next, EventRef event, void *context) {
+    (void)next; (void)context;
+    EventHotKeyID hotKey;
+    OSStatus status = GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof(hotKey), NULL, &hotKey);
+    if (status != noErr || hotKey.signature != hotKeySignature) return eventNotHandledErr;
+    if (hotKey.id == focusShortcutID) [surface toggleKeyboardFocus];
+    else if (hotKey.id == silenceShortcutID) [surface showSilenceMenu];
+    else return eventNotHandledErr;
     return noErr;
 }
 
@@ -372,12 +384,7 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
         self.statusItem.button.toolTip = [NSString stringWithFormat:@"ClawTab messages silenced until %@", [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:until / 1000]]];
     } else self.statusItem.button.toolTip = @"ClawTab notifications";
 }
-- (void)menuNeedsUpdate:(NSMenu *)menu {
-    [menu removeAllItems];
-    BOOL visible = self.panel.isVisible;
-    [menu addItemWithTitle:visible ? @"Hide Bar" : @"Show Bar"
-                   action:visible ? @selector(hideNotifications:) : @selector(openNotifications:) keyEquivalent:@""].target = self;
-
+- (NSMenu *)silenceMenu {
     NSString *activePreset = [self activeSilence][@"preset"];
     NSMenu *silence = [[NSMenu alloc] initWithTitle:@"Silence"];
     NSArray *choices = @[@[@"15 Minutes", @"15m"], @[@"1 Hour", @"1h"], @[@"Rest of Today", @"today"]];
@@ -391,8 +398,25 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
         [silence addItem:NSMenuItem.separatorItem];
         [silence addItemWithTitle:@"Resume Messages" action:@selector(changeSilence:) keyEquivalent:@""].target = self;
     }
-    [menu addItemWithTitle:@"Silence" action:nil keyEquivalent:@""].submenu = silence;
+    return silence;
+}
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    [menu removeAllItems];
+    BOOL visible = self.panel.isVisible;
+    [menu addItemWithTitle:visible ? @"Hide Bar" : @"Show Bar"
+                   action:visible ? @selector(hideNotifications:) : @selector(openNotifications:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Silence" action:nil keyEquivalent:@""].submenu = [self silenceMenu];
     [menu addItemWithTitle:@"Settings…" action:@selector(openSettings:) keyEquivalent:@""].target = self;
+}
+- (void)showSilenceMenu {
+    if (!self.ready || self.screenLocked || self.screenSleeping || self.silenceMenuOpen) return;
+    NSScreen *screen = [self selectedScreen];
+    if (!screen) return;
+    NSRect frame = screen.visibleFrame;
+    NSMenu *menu = [self silenceMenu];
+    self.silenceMenuOpen = YES;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(NSMaxX(frame) - menu.size.width - 8, NSMaxY(frame) - 4) inView:nil];
+    self.silenceMenuOpen = NO;
 }
 - (void)openNotifications:(id)sender { [self push:@{@"type":@"latest"}]; }
 - (void)hideNotifications:(id)sender { [self push:@{@"type":@"hide"}]; }
@@ -462,7 +486,8 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
     BOOL locked = self.screenLocked || [session[@"CGSSessionScreenIsLocked"] boolValue];
     BOOL sleeping = self.screenSleeping;
     NSUInteger idleLimit = [self.settings[@"idle_seconds"] unsignedIntegerValue] ?: 60;
-    NSDictionary *state = @{@"focus_shortcut_error":self.shortcutError ?: @"", @"available":@YES, @"focused":[self focusStatus],
+    NSDictionary *state = @{@"focus_shortcut_error":self.focusShortcutError ?: @"", @"silence_shortcut_error":self.silenceShortcutError ?: @"",
+        @"available":@YES, @"focused":[self focusStatus],
         @"authorized":self.authorizationKnown ? @(self.authorized) : NSNull.null, @"sound_allowed":@(self.soundAllowed),
         @"frontmost_pid":@(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier), @"user_active":@((BOOL)(idle < idleLimit && !sleeping && !locked)),
         @"idle_seconds":@((NSUInteger)idle), @"screen_sleeping":@(sleeping), @"screen_locked":@(locked), @"displays":displays};
@@ -650,32 +675,54 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
     }
 }
 
-- (void)configureFocusShortcut {
-    NSString *binding = self.settings[@"focus_shortcut"] ?: @"Ctrl+Alt+w";
-    if ([binding isEqual:self.registeredShortcut]) return;
-    if (self.focusHotKey) { UnregisterEventHotKey(self.focusHotKey); self.focusHotKey = NULL; }
-    self.registeredShortcut = binding; self.shortcutError = @"";
-    if (binding.length) {
-        NSArray *parts = [binding.lowercaseString componentsSeparatedByString:@"+"];
-        UInt32 modifiers = 0; BOOL valid = parts.count > 1;
-        for (NSString *part in [parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]) {
-            if ([part isEqual:@"ctrl"]) modifiers |= controlKey;
-            else if ([part isEqual:@"alt"] || [part isEqual:@"option"]) modifiers |= optionKey;
-            else if ([part isEqual:@"shift"]) modifiers |= shiftKey;
-            else if ([part isEqual:@"meta"] || [part isEqual:@"cmd"]) modifiers |= cmdKey;
-            else valid = NO;
-        }
-        NSDictionary *codes = @{@"a":@0,@"s":@1,@"d":@2,@"f":@3,@"h":@4,@"g":@5,@"z":@6,@"x":@7,@"c":@8,@"v":@9,@"b":@11,@"q":@12,@"w":@13,@"e":@14,@"r":@15,@"y":@16,@"t":@17,@"1":@18,@"2":@19,@"3":@20,@"4":@21,@"6":@22,@"5":@23,@"9":@25,@"7":@26,@"8":@28,@"0":@29,@"o":@31,@"u":@32,@"i":@34,@"p":@35,@"l":@37,@"j":@38,@"k":@40,@"n":@45,@"m":@46,@"space":@49};
-        NSNumber *code = codes[parts.lastObject];
-        if (!self.hotKeyHandler) {
-            EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
-            InstallApplicationEventHandler(focusHotKeyHandler, 1, &type, NULL, &_hotKeyHandler);
-        }
-        EventHotKeyID identifier = {'cwnf', 1};
-        OSStatus status = valid && modifiers && code ? RegisterEventHotKey(code.unsignedIntValue, modifiers, identifier, GetApplicationEventTarget(), 0, &_focusHotKey) : paramErr;
-        if (status != noErr) self.shortcutError = [NSString stringWithFormat:@"Could not register focus shortcut %@ (%d)", binding, (int)status];
+static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotKeyRef *hotKey) {
+    NSArray *parts = [binding.lowercaseString componentsSeparatedByString:@"+"];
+    UInt32 modifiers = 0;
+    for (NSString *part in [parts subarrayWithRange:NSMakeRange(0, parts.count - 1)]) {
+        if ([part isEqual:@"ctrl"]) modifiers |= controlKey;
+        else if ([part isEqual:@"alt"] || [part isEqual:@"option"]) modifiers |= optionKey;
+        else if ([part isEqual:@"shift"]) modifiers |= shiftKey;
+        else if ([part isEqual:@"meta"] || [part isEqual:@"cmd"]) modifiers |= cmdKey;
+        else return paramErr;
     }
-    [self push:@{@"type":@"shortcut_status",@"error":self.shortcutError}];
+    NSDictionary *codes = @{@"a":@0,@"s":@1,@"d":@2,@"f":@3,@"h":@4,@"g":@5,@"z":@6,@"x":@7,@"c":@8,@"v":@9,@"b":@11,@"q":@12,@"w":@13,@"e":@14,@"r":@15,@"y":@16,@"t":@17,@"1":@18,@"2":@19,@"3":@20,@"4":@21,@"6":@22,@"5":@23,@"9":@25,@"7":@26,@"8":@28,@"0":@29,@"o":@31,@"u":@32,@"i":@34,@"p":@35,@"l":@37,@"j":@38,@"k":@40,@"n":@45,@"m":@46,@"space":@49};
+    NSNumber *code = codes[parts.lastObject];
+    if (!modifiers || !code) return paramErr;
+    EventHotKeyID identifier = {hotKeySignature, shortcutID};
+    return RegisterEventHotKey(code.unsignedIntValue, modifiers, identifier, GetApplicationEventTarget(), kEventHotKeyNoOptions, hotKey);
+}
+
+- (void)publishShortcutStatus {
+    NSString *error = [[@[self.focusShortcutError ?: @"", self.silenceShortcutError ?: @""]
+        filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@"\n"];
+    [self push:@{@"type":@"shortcut_status", @"error":error}];
+}
+
+- (void)configureShortcuts {
+    NSString *focus = self.settings[@"focus_shortcut"] ?: @"Ctrl+Alt+w";
+    NSString *silence = self.settings[@"silence_shortcut"] ?: @"Ctrl+Alt+h";
+    NSArray *bindings = @[focus, silence];
+    if ([bindings isEqual:self.registeredShortcuts]) return;
+    if (self.focusHotKey) { UnregisterEventHotKey(self.focusHotKey); self.focusHotKey = NULL; }
+    if (self.silenceHotKey) { UnregisterEventHotKey(self.silenceHotKey); self.silenceHotKey = NULL; }
+    self.registeredShortcuts = bindings;
+    self.focusShortcutError = nil;
+    self.silenceShortcutError = nil;
+
+    OSStatus status = noErr;
+    if (!self.hotKeyHandler && (focus.length || silence.length)) {
+        EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+        status = InstallApplicationEventHandler(notificationHotKeyHandler, 1, &type, NULL, &_hotKeyHandler);
+    }
+    if (focus.length) {
+        OSStatus result = status == noErr ? registerShortcut(focus, focusShortcutID, &_focusHotKey) : status;
+        if (result != noErr) self.focusShortcutError = [NSString stringWithFormat:@"Could not register focus shortcut %@ (%d)", focus, (int)result];
+    }
+    if (silence.length) {
+        OSStatus result = status == noErr ? registerShortcut(silence, silenceShortcutID, &_silenceHotKey) : status;
+        if (result != noErr) self.silenceShortcutError = [NSString stringWithFormat:@"Could not register silence shortcut %@ (%d)", silence, (int)result];
+    }
+    [self publishShortcutStatus];
 }
 
 - (void)toggleKeyboardFocus {
@@ -727,7 +774,7 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
         self.snapshot = value;
         self.settings = value[@"settings"] ?: @{};
         if (self.ready) [self updateStatusItem];
-        [self configureFocusShortcut];
+        [self configureShortcuts];
         [self positionWidth:self.surfaceWidth height:self.surfaceHeight];
         [self.media removeAllObjects];
         for (NSDictionary *record in value[@"records"]) {
@@ -761,7 +808,7 @@ static OSStatus focusHotKeyHandler(EventHandlerCallRef next, EventRef event, voi
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)navigation {
     self.ready = YES;
     [self windowFocusChanged:nil];
-    [self push:@{@"type":@"shortcut_status",@"error":self.shortcutError ?: @""}];
+    [self publishShortcutStatus];
     if (self.snapshot) [self push:self.snapshot];
     if (self.pendingPresentation) { NSDictionary *value = self.pendingPresentation; self.pendingPresentation = nil; [self push:value]; }
     [self publishPlatform];
