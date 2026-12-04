@@ -29,6 +29,7 @@
   let geometry = {}, layoutAnimation = null, contentAnimations = [], lastSize = "", renderedLayout = "";
   let resizedSize = null, resizing = null, resizeRightOffset = 0;
   let nativeWindowFocus = null;
+  let watchedPane = null, paneWatchRevision = 0, messagePaneFocused = false, showFocusedPane = false;
   const autoYesBusy = new Set();
   const openingSessions = new Set();
   const viewedPinnedCompletions = new Set();
@@ -731,7 +732,7 @@
     if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; remaining = Math.max(0, remaining - (performance.now() - timerStarted)); }
   }
   function resumeTimer() {
-    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer || barActions) return;
+    if (expanded || queue || hovering || focused || actionsInProgress.has(current) || !current || collapseTimer || barActions || paneFocusHidesBar()) return;
     const record = records.get(current);
     if (record?.request.template !== "update") return;
     if (record.request.data?.event === "agent_alert" && pending(record)) return;
@@ -839,7 +840,7 @@
     finally { navigating = false; }
   }
   function startContext() {
-    if (!details || !current || queue || settingsOpen || barActions || document.hidden) return;
+    if (!details || !current || queue || settingsOpen || barActions || document.hidden || paneFocusHidesBar()) return;
     refreshContext(true);
     if (!logTimer) logTimer = setInterval(refreshContext, 1000);
   }
@@ -2510,6 +2511,7 @@
         ["focus", "Focus", [["follow", "Follow macOS"], ["independent", "Always show"]]],
         ["preview_seconds", "Update duration", null],
         ["hover_expand", "Expand on hover", "checkbox"],
+        ["hide_on_pane_focus", "Hide while viewing the message’s tmux pane", "checkbox"],
         ["keyboard_hints", "Keyboard hints (double Option)", "checkbox"],
         ["focus_shortcut", "Focus shortcut", "text"],
         ["silence_shortcut", "Message bar actions shortcut", "text"],
@@ -2729,7 +2731,23 @@
       if (dragged) { event.preventDefault(); event.stopImmediatePropagation(); dragged = false; }
     }, true);
   }
+  function watchMessagePane() {
+    if (nativeWindowFocus === null || preview || snapshot.remote) return;
+    const source = records.get(current)?.request.source;
+    const pane = snapshot.settings?.hide_on_pane_focus && !hiddenByUser && /^%\d+$/.test(source?.pane_id)
+      ? { pane_id: source.pane_id, pane_pid: source.pane_pid, tmux_socket: source.tmux_socket }
+      : null;
+    const signature = pane && JSON.stringify(pane);
+    if (signature === watchedPane) return;
+    watchedPane = signature;
+    messagePaneFocused = false; showFocusedPane = false;
+    native({ native: "watch_message_pane", revision: ++paneWatchRevision, pane });
+  }
+  function paneFocusHidesBar() {
+    return messagePaneFocused && !showFocusedPane && !nativeWindowFocus && !settingsOpen && !todosOpen && !queue && !barActions;
+  }
   function render(animate = true) {
+    watchMessagePane();
     if (snapshot.remote && (queue || settingsOpen || todosOpen || !current)) window.nfnPaging?.finish();
     syncFocusAppearance();
     if (records.get(current)?.details_available === false) details = false;
@@ -2752,6 +2770,11 @@
       return;
     }
     host.querySelector(".bar-actions-view")?.remove();
+    if (paneFocusHidesBar()) {
+      stopArrivalAnimation(); pauseTimer();
+      if (!host.classList.contains("empty")) stopContext();
+      host.className = "empty"; syncNativePointerHover(); size(); return;
+    }
     const count = pendingCount();
     if (!presented && !hiddenByUser && current && records.has(current) && (snapshot.visible || explicitOpen) && !preview) {
       presented = true; native({ native: "presentation", active: true });
@@ -2883,10 +2906,19 @@
       setPointerFocus(Boolean(value.active)); syncNativePointerHover(); return;
     }
     if (value.type === "window_focus") {
+      const wasHidden = paneFocusHidesBar();
       const lostFocus = nativeWindowFocus && !value.active;
       nativeWindowFocus = Boolean(value.active);
+      watchMessagePane();
       if (barActions && lostFocus) closeBarActions(false);
+      if (wasHidden !== paneFocusHidesBar()) { render(); startContext(); resumeTimer(); }
       refreshHints(); return;
+    }
+    if (value.type === "pane_focus") {
+      if (value.revision !== paneWatchRevision || !watchedPane) return;
+      messagePaneFocused = Boolean(value.active);
+      if (!messagePaneFocused) showFocusedPane = false;
+      render(); startContext(); resumeTimer(); return;
     }
     if (value.type === "hide") { hideBar(); return; }
     if (value.type === "bar_actions") { showBarActions(value.release_focus); return; }
@@ -2926,6 +2958,7 @@
     }
     if (barActions && ["open_record", "show", "latest", "settings"].includes(value.type)) closeBarActions();
     if (value.type === "open_record" && typeof value.id === "string") {
+      showFocusedPane = messagePaneFocused;
       const version = ++reviewVersion;
       hiddenByUser = false; explicitOpen = true;
       const open = record => {
@@ -2944,6 +2977,7 @@
       return;
     }
     if (value.type === "show" || value.type === "latest") {
+      showFocusedPane = messagePaneFocused;
       resetHandledActions();
       hiddenByUser = false;
       explicitOpen = true; native({ native: "presentation", active: true });

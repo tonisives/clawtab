@@ -892,7 +892,7 @@ static OSStatus registerShortcut(NSString *binding, UInt32 shortcutID, EventHotK
             }
         }
         else [self releaseTextFocus];
-    } else if (!operation && value[@"command"]) emit(value);
+    } else if ([operation isEqual:@"watch_message_pane"] || (!operation && value[@"command"])) emit(value);
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action decisionHandler:(void (^)(WKNavigationActionPolicy))handler {

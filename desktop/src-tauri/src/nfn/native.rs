@@ -29,6 +29,15 @@ mod macos {
         else {
             return;
         };
+        if value["native"] == "watch_message_pane" {
+            if let (Some(service), Ok(watch)) = (
+                super::super::service(),
+                serde_json::from_value::<super::super::service::PaneFocusWatch>(value),
+            ) {
+                service.watch_message_pane(watch);
+            }
+            return;
+        }
         let Some(runtime) = RUNTIME.get() else {
             return;
         };

@@ -19,6 +19,19 @@ pub fn service() -> Option<&'static Arc<Service>> {
     SERVICE.get()
 }
 
+#[derive(Clone, PartialEq, serde::Deserialize)]
+pub(super) struct PaneFocusWatch {
+    revision: u64,
+    pane: Option<MessagePane>,
+}
+
+#[derive(Clone, PartialEq, serde::Deserialize)]
+struct MessagePane {
+    pane_id: String,
+    pane_pid: Option<String>,
+    tmux_socket: Option<String>,
+}
+
 pub struct Service {
     store: Store,
     ctx: JobContext,
@@ -26,6 +39,7 @@ pub struct Service {
     subscribers: EventSubscribers,
     platform: Mutex<PlatformState>,
     viewed: Mutex<HashMap<String, (Option<String>, i64)>>,
+    pane_focus: Mutex<Option<(PaneFocusWatch, bool)>>,
     mutation: tokio::sync::Mutex<()>,
     template_changes: Arc<tokio::sync::Notify>,
     seen_questions: Mutex<HashSet<String>>,
@@ -48,6 +62,7 @@ pub fn initialize(
         subscribers,
         platform: Default::default(),
         viewed: Default::default(),
+        pane_focus: Default::default(),
         mutation: Default::default(),
         template_changes: Arc::new(tokio::sync::Notify::new()),
         seen_questions: Default::default(),
@@ -175,7 +190,9 @@ impl Service {
             // every pending card. Re-read records after taking the lock below.
             let records = self.store.pending().unwrap_or_default();
             let check_identity = ticks.is_multiple_of(10);
+            let service = self.clone();
             let (invalid_sources, completion_sources) = tokio::task::spawn_blocking(move || {
+                service.refresh_pane_focus();
                 let mut invalid = closed_pending_sources(&records, || {
                     tmux(&["list-panes", "-a", "-F", "#{pane_id}"])
                 });
@@ -532,6 +549,34 @@ impl Service {
     fn changed(&self) {
         self.push(None, false);
         self.broadcast();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn watch_message_pane(&self, watch: PaneFocusWatch) {
+        *self.pane_focus.lock() = watch.pane.is_some().then_some((watch, false));
+    }
+
+    fn refresh_pane_focus(&self) {
+        let Some((watch, was_focused)) = self.pane_focus.lock().clone() else {
+            return;
+        };
+        let Some(pane) = watch.pane.as_ref() else {
+            return;
+        };
+        let frontmost = self.platform.lock().frontmost_pid;
+        // Keep the previous match while the user focuses the bar itself.
+        if frontmost == Some(std::process::id()) {
+            return;
+        }
+        let focused = frontmost.is_some_and(|pid| message_pane_focused(pane, pid));
+        if focused == was_focused {
+            return;
+        }
+        let mut state = self.pane_focus.lock();
+        if let Some((_, current_focus)) = state.as_mut().filter(|(current, _)| *current == watch) {
+            *current_focus = focused;
+            native::push(json!({"type":"pane_focus", "revision":watch.revision, "active":focused}));
+        }
     }
 
     pub fn is_viewed(&self, pane_id: &str) -> bool {
@@ -2733,6 +2778,34 @@ fn reply_targets_agent(record: &NfnRecord, action_id: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn message_pane_requires_the_foreground_terminal_and_active_pane() {
+        let pane = MessagePane {
+            pane_id: "%42".into(),
+            pane_pid: Some("100".into()),
+            tmux_socket: None,
+        };
+        let frontmost = |pid| pid == 10 || pid == 11;
+        let focused = "0|10|%42|100|attached,focused,UTF-8|1";
+        assert!(message_pane_in_clients(&pane, focused, frontmost));
+        for clients in [
+            "0|10|%42|101|attached,focused|1",
+            "0|10|%42|100|attached|1",
+            "0|20|%42|100|attached,focused|1",
+            "1|10|%42|100|attached,focused|1",
+            "0|10|%42|100|attached|0\n0|11|%43|101|attached|0",
+        ] {
+            assert!(!message_pane_in_clients(&pane, clients, frontmost));
+        }
+        for clients in [
+            "0|10|%42|100|attached|0".into(),
+            format!("{focused}\n0|11|%43|101|attached|1"),
+            format!("{focused}\n0|20|%43|101|attached,focused|1"),
+        ] {
+            assert!(message_pane_in_clients(&pane, &clients, frontmost));
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn template_watcher_ignores_snapshot_reads() {
@@ -4149,6 +4222,53 @@ fn terminal_pane_viewed(pane: &str, frontmost: u32) -> bool {
         .filter(|(pid, _)| terminal_app_pid(*pid) == Some(frontmost))
         .collect();
     !candidates.is_empty() && candidates.iter().all(|(_, active)| *active == pane)
+}
+
+fn message_pane_focused(pane: &MessagePane, frontmost: u32) -> bool {
+    let Ok(clients) = tmux_at(
+        pane.tmux_socket.as_deref(),
+        &[
+            "list-clients",
+            "-F",
+            "#{client_control_mode}|#{client_pid}|#{pane_id}|#{pane_pid}|#{client_flags}|#{focus-events}",
+        ],
+    ) else {
+        return false;
+    };
+    message_pane_in_clients(pane, &clients, |pid| terminal_app_pid(pid) == Some(frontmost))
+}
+
+fn message_pane_in_clients(
+    pane: &MessagePane,
+    clients: &str,
+    is_frontmost: impl Fn(u32) -> bool,
+) -> bool {
+    let candidates: Vec<_> = clients
+        .lines()
+        .filter_map(|line| {
+            let [control, pid, pane_id, pane_pid, flags, focus_events] =
+                line.split('|').collect::<Vec<_>>().try_into().ok()?;
+            if control != "0"
+                || (focus_events == "1" && !flags.split(',').any(|flag| flag == "focused"))
+            {
+                return None;
+            }
+            let matches = pane_id == pane.pane_id
+                && pane
+                    .pane_pid
+                    .as_deref()
+                    .is_none_or(|expected| expected == pane_pid);
+            Some((pid.parse().ok()?, matches))
+        })
+        .collect();
+    // Skip terminal ancestry checks when none of the active clients could match.
+    candidates.iter().any(|&(_, matches)| matches) && {
+        let mut foreground = candidates
+            .into_iter()
+            .filter(|&(pid, _)| is_frontmost(pid))
+            .map(|(_, matches)| matches);
+        foreground.next() == Some(true) && foreground.all(|matches| matches)
+    }
 }
 
 fn tail(path: &str) -> Result<String, String> {

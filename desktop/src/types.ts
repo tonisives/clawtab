@@ -182,6 +182,7 @@ export interface EnhancedNotificationSettings {
   display: string;
   preview_seconds: number;
   hover_expand: boolean;
+  hide_on_pane_focus: boolean;
   keyboard_hints: boolean;
   focus_shortcut: string;
   silence_shortcut: string;

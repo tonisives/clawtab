@@ -101,6 +101,7 @@ focus: follow            # follow, independent
 display: primary         # primary, built_in, pointer, or a display ID
 preview_seconds: 8       # 2–120; status updates only
 hover_expand: false
+hide_on_pane_focus: false
 keyboard_hints: false
 focus_shortcut: Ctrl+Alt+w
 silence_shortcut: Ctrl+Alt+b

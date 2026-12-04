@@ -143,7 +143,7 @@ mod tests {
             ..Default::default()
         };
         let parsed = parse(
-            "placement: right\ndisplay: built_in\nmenu_bar_icon: false\n",
+            "placement: right\ndisplay: built_in\nmenu_bar_icon: false\nhide_on_pane_focus: true\n",
             &current,
         )
         .unwrap();
@@ -152,6 +152,8 @@ mod tests {
         assert!(!parsed.sound);
         assert_eq!(parsed.preview_seconds, 30);
         assert!(!parsed.menu_bar_icon);
+        assert!(parsed.hide_on_pane_focus);
+        assert!(!current.hide_on_pane_focus);
         assert!(
             parse("sound: false", &NfnSettings::default())
                 .unwrap()

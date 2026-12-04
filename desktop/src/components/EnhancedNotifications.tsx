@@ -170,6 +170,7 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
         <label className="checkbox-label"><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} />Require agent identification</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} />Keyboard hints (double Option while the bar is focused)</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.hover_expand} onChange={e => change({ hover_expand: e.target.checked })} />Expand on hover</label>
+        <label className="checkbox-label"><input type="checkbox" checked={settings.hide_on_pane_focus ?? false} onChange={e => change({ hide_on_pane_focus: e.target.checked })} />Hide while viewing the message’s tmux pane</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.sound} onChange={e => change({ sound: e.target.checked })} />Sound</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.menu_bar_icon} onChange={e => change({ menu_bar_icon: e.target.checked })} />Menu bar icon</label>
         <label className="checkbox-label"><input type="checkbox" checked={settings.mobile_when_idle ?? true} onChange={e => change({ mobile_when_idle: e.target.checked })} />Send pending messages to mobile when this Mac is idle, locked, or asleep</label>

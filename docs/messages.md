@@ -41,6 +41,8 @@ The daemon owns the bar, so the desktop app can stay closed. Use Claude Code, Co
 
 Press **Ctrl+Option+W** to expand the bar and give it keyboard focus. Press the shortcut again to collapse it and return to the previous app. Open **notification settings** from the ClawTab icon to change the shortcut, display, position, sound, or Focus behavior.
 
+In **Notifications > Appearance**, turn on **Hide while viewing the message’s tmux pane** to hide the bar while the open message’s pane is active. Switch panes to see the message again.
+
 ## Answer, inspect, or open the session
 
 Questions and permissions show their available choices. Choose an answer or open **Reply** to type one. **Command+Enter** sends the reply. **Open** returns to the originating conversation; **Details** adds the full message, attachments, and recent terminal output in a scrollable area.
