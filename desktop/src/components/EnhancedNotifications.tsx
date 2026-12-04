@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { cloneElement, useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import type { EnhancedNotificationSettings } from "../types"
 import html from "../../../shared/src/nfn/surface.html?raw"
 import css from "../../../shared/src/nfn/surface.css?raw"
+import settingHelp from "../../../shared/src/nfn/setting-help.json"
+import tooltipCss from "../../../shared/src/nfn/setting-tooltip.css?raw"
+import "../../../shared/src/nfn/setting-tooltip.css"
 import marked from "../../../shared/src/nfn/vendor/marked.js?raw"
 import purify from "../../../shared/src/nfn/vendor/purify.js?raw"
 import markdown from "../../../shared/src/nfn/markdown.js?raw"
@@ -23,6 +26,8 @@ type Info = {
 }
 
 const surfaceDocument = html.replace("/* NFN_CSS */", css + "\nbody{display:flex;justify-content:center;padding:12px 4px;overflow:auto}#surface{flex-shrink:0;max-width:calc(100vw - 8px)}")
+  .replace("/* NFN_SETTING_TOOLTIP_CSS */", tooltipCss)
+  .replace("/* NFN_SETTING_HELP */", JSON.stringify(settingHelp))
   .replace("/* NFN_JS */", [marked, purify, markdown, script].join("\n"))
 
 export function nfnCommand<T>(command: object): Promise<T> {
@@ -76,6 +81,24 @@ actions:
   - id: reject
     label: Reject
 `
+
+function NotificationSetting({ name, label, children, checkbox = false }: {
+  name: keyof EnhancedNotificationSettings & keyof typeof settingHelp
+  label: string
+  children: ReactElement<{ "aria-describedby"?: string }>
+  checkbox?: boolean
+}) {
+  const id = useId()
+  const control = cloneElement(children, { "aria-describedby": id })
+  return <div className="setting-with-help"
+    onFocus={event => event.currentTarget.setAttribute("data-setting-focus", "")}
+    onBlur={event => event.currentTarget.removeAttribute("data-setting-focus")}>
+    <label className={checkbox ? "checkbox-label" : "nfn-setting-label"}>
+      {checkbox ? <>{control}{label}</> : <>{label}{control}</>}
+    </label>
+    <span className="setting-tooltip" id={id} role="tooltip">{settingHelp[name]}</span>
+  </div>
+}
 
 export function EnhancedNotifications({ settings: initialSettings, onChange }: {
   settings: EnhancedNotificationSettings
@@ -141,39 +164,39 @@ export function EnhancedNotifications({ settings: initialSettings, onChange }: {
 
   return <div className="nfn-settings">
     <div className="nfn-settings-grid">
-      <label>Delivery<select value={settings.delivery} onChange={e => change({ delivery: e.target.value as EnhancedNotificationSettings["delivery"] })}>
+      <NotificationSetting name="delivery" label="Delivery"><select value={settings.delivery} onChange={e => change({ delivery: e.target.value as EnhancedNotificationSettings["delivery"] })}>
         <option value="enhanced">Enhanced cards</option><option value="native">macOS notifications</option><option value="both">Both</option>
-      </select></label>
-      <label>Position<select value={settings.placement} onChange={e => change({ placement: e.target.value as EnhancedNotificationSettings["placement"] })}>
+      </select></NotificationSetting>
+      <NotificationSetting name="placement" label="Position"><select value={settings.placement} onChange={e => change({ placement: e.target.value as EnhancedNotificationSettings["placement"] })}>
         <option value="notch">Notch, with right column fallback</option><option value="right">Right column</option>
         <option value="corner">Corner</option>
         {settings.position && <option value="custom">Dragged position</option>}
-      </select></label>
-      <label>Move corner<select value={settings.move_corner ?? "top_right"} onChange={e => change({ move_corner: e.target.value as EnhancedNotificationSettings["move_corner"] })}>
+      </select></NotificationSetting>
+      <NotificationSetting name="move_corner" label="Move corner"><select value={settings.move_corner ?? "top_right"} onChange={e => change({ move_corner: e.target.value as EnhancedNotificationSettings["move_corner"] })}>
         <option value="top_left">Top left</option><option value="top_right">Top right</option>
         <option value="bottom_left">Bottom left</option><option value="bottom_right">Bottom right</option>
-      </select></label>
-      <label>Focus / Do Not Disturb<select value={settings.focus} onChange={e => change({ focus: e.target.value as EnhancedNotificationSettings["focus"] })}>
+      </select></NotificationSetting>
+      <NotificationSetting name="focus" label="Focus / Do Not Disturb"><select value={settings.focus} onChange={e => change({ focus: e.target.value as EnhancedNotificationSettings["focus"] })}>
         <option value="follow">Follow macOS</option><option value="independent">Independent of macOS Focus</option>
-      </select></label>
-      <label>Display<select value={settings.display} onChange={e => change({ display: e.target.value })}>
+      </select></NotificationSetting>
+      <NotificationSetting name="display" label="Display"><select value={settings.display} onChange={e => change({ display: e.target.value })}>
         <option value="primary">System primary display</option><option value="built_in">Built-in display</option><option value="pointer">Display with pointer</option>
         {info?.platform.displays.map(display => <option key={display.id} value={display.id}>{display.name}</option>)}
-      </select></label>
-      <label>Status update duration (seconds)<input type="number" min={2} max={120} value={settings.preview_seconds}
-        onChange={e => { const seconds = Number(e.target.value); if (seconds >= 2 && seconds <= 120) change({ preview_seconds: seconds }) }} /></label>
-      <label>Idle time before mobile delivery (seconds)<input type="number" min={10} max={3600} value={settings.idle_seconds ?? 60}
-        onChange={e => { const seconds = Number(e.target.value); if (seconds >= 10 && seconds <= 3600) change({ idle_seconds: seconds }) }} /></label>
-      <label>Focus message bar shortcut<input aria-label="Focus message bar shortcut" defaultValue={settings.focus_shortcut ?? "Ctrl+Alt+w"} onBlur={e => change({ focus_shortcut: e.target.value })} /></label>
-      <label>Message bar actions shortcut<input aria-label="Message bar actions shortcut" defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+b"} onBlur={e => change({ silence_shortcut: e.target.value })} /></label>
+      </select></NotificationSetting>
+      <NotificationSetting name="preview_seconds" label="Status update duration (seconds)"><input type="number" min={2} max={120} value={settings.preview_seconds}
+        onChange={e => { const seconds = Number(e.target.value); if (seconds >= 2 && seconds <= 120) change({ preview_seconds: seconds }) }} /></NotificationSetting>
+      <NotificationSetting name="idle_seconds" label="Idle time before mobile delivery (seconds)"><input type="number" min={10} max={3600} value={settings.idle_seconds ?? 60}
+        onChange={e => { const seconds = Number(e.target.value); if (seconds >= 10 && seconds <= 3600) change({ idle_seconds: seconds }) }} /></NotificationSetting>
+      <NotificationSetting name="focus_shortcut" label="Focus message bar shortcut"><input defaultValue={settings.focus_shortcut ?? "Ctrl+Alt+w"} onBlur={e => change({ focus_shortcut: e.target.value })} /></NotificationSetting>
+      <NotificationSetting name="silence_shortcut" label="Message bar actions shortcut"><input defaultValue={settings.silence_shortcut ?? "Ctrl+Alt+b"} onBlur={e => change({ silence_shortcut: e.target.value })} /></NotificationSetting>
       <div className="nfn-options">
-        <label className="checkbox-label"><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} />Require agent identification</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} />Keyboard hints (double Option while the bar is focused)</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.hover_expand} onChange={e => change({ hover_expand: e.target.checked })} />Expand on hover</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.hide_on_pane_focus ?? false} onChange={e => change({ hide_on_pane_focus: e.target.checked })} />Hide while viewing the message’s tmux pane</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.sound} onChange={e => change({ sound: e.target.checked })} />Sound</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.menu_bar_icon} onChange={e => change({ menu_bar_icon: e.target.checked })} />Menu bar icon</label>
-        <label className="checkbox-label"><input type="checkbox" checked={settings.mobile_when_idle ?? true} onChange={e => change({ mobile_when_idle: e.target.checked })} />Send pending messages to mobile when this Mac is idle, locked, or asleep</label>
+        <NotificationSetting name="require_agent_identity" label="Require agent identification" checkbox><input type="checkbox" checked={settings.require_agent_identity ?? true} onChange={e => change({ require_agent_identity: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="keyboard_hints" label="Keyboard hints (double Option while the bar is focused)" checkbox><input type="checkbox" checked={settings.keyboard_hints ?? false} onChange={e => change({ keyboard_hints: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="hover_expand" label="Expand on hover" checkbox><input type="checkbox" checked={settings.hover_expand} onChange={e => change({ hover_expand: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="hide_on_pane_focus" label="Hide while viewing the message’s tmux pane" checkbox><input type="checkbox" checked={settings.hide_on_pane_focus ?? false} onChange={e => change({ hide_on_pane_focus: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="sound" label="Sound" checkbox><input type="checkbox" checked={settings.sound} onChange={e => change({ sound: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="menu_bar_icon" label="Menu bar icon" checkbox><input type="checkbox" checked={settings.menu_bar_icon} onChange={e => change({ menu_bar_icon: e.target.checked })} /></NotificationSetting>
+        <NotificationSetting name="mobile_when_idle" label="Send pending messages to mobile when this Mac is idle, locked, or asleep" checkbox><input type="checkbox" checked={settings.mobile_when_idle ?? true} onChange={e => change({ mobile_when_idle: e.target.checked })} /></NotificationSetting>
       </div>
     </div>
     <span className="hint">Review and permission cards stay open until answered or closed. Status updates pause on hover.</span>

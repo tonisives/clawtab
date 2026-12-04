@@ -1,0 +1,23 @@
+.setting-with-help { position: relative; min-width: 0; }
+.setting-tooltip {
+  position: absolute;
+  z-index: 5;
+  inset-inline-start: 0;
+  bottom: 100%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(17rem, 100%);
+  padding: 6px 9px;
+  border: 1px solid var(--border-color, #48484d);
+  border-radius: 6px;
+  background: var(--bg-secondary, #262629);
+  color: var(--text-primary, #e4e4e4);
+  box-shadow: 0 3px 10px #0005;
+  font-size: 12px;
+  line-height: 1.4;
+  visibility: hidden;
+}
+.setting-with-help[data-tooltip-below] > .setting-tooltip { bottom: auto; top: 100%; }
+.setting-with-help:is(:hover:where(:not([data-native-pointer] *)), [data-native-hover], [data-setting-focus]) > .setting-tooltip {
+  visibility: visible;
+}

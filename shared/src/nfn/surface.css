@@ -274,7 +274,7 @@ select, input { min-width: 0; border: 1px solid #333; border-radius: 6px; backgr
 .setting-row input[type="number"] { width: 80px; }
 .setting-row input[type="checkbox"] { width: 16px; height: 16px; margin: 4px 0; accent-color: var(--accent); }
 .setting-position { display: flex; gap: 14px; padding: 0 0 3px; }
-.setting-position .setting-row { flex: 1; }
+.setting-position .setting-with-help { flex: 1; }
 .setting-position input[type="number"] { width: 60px; }
 .model-controls { display: flex; gap: 6px; margin: 10px 0; }
 .model-controls select:first-child { flex: 1; }

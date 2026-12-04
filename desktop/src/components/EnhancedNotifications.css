@@ -1,6 +1,6 @@
 .nfn-settings{display:flex;flex-direction:column;gap:12px;margin-top:16px;padding-top:16px;border-top:1px solid var(--border-color,#333)}
 .nfn-settings-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 18px}
-.nfn-settings-grid>label,.nfn-editor>label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-secondary)}
+.nfn-setting-label,.nfn-editor>label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--text-secondary)}
 .nfn-settings select,.nfn-settings input[type=number]{width:100%;min-width:0;padding:7px 8px;border:1px solid var(--border-color,#444);border-radius:5px;background:var(--bg-secondary,#222);color:var(--text-primary)}
 .nfn-options{display:flex;flex-direction:column;justify-content:center;gap:8px}
 .nfn-toolbar{margin-top:2px}

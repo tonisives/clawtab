@@ -2476,6 +2476,20 @@
     let view = host.querySelector(".notification-settings");
     if (!view) {
       view = el("section", "notification-settings"); view.setAttribute("aria-label", "Notification settings");
+      const descriptions = JSON.parse(document.getElementById("notification-setting-help").textContent);
+      const withHelp = (key, row, controls) => {
+        const wrapper = el("div", "setting-with-help");
+        const tooltip = el("span", "setting-tooltip", descriptions[key]);
+        tooltip.id = `setting-help-${key}`; tooltip.setAttribute("role", "tooltip");
+        for (const control of controls) control.setAttribute("aria-describedby", tooltip.id);
+        wrapper.addEventListener("focusin", () => wrapper.setAttribute("data-setting-focus", ""));
+        wrapper.addEventListener("focusout", event => {
+          if (!wrapper.contains(event.relatedTarget)) wrapper.removeAttribute("data-setting-focus");
+        });
+        wrapper.append(row, tooltip);
+        return wrapper;
+      };
+      view.addEventListener("scroll", () => positionSettingTooltips(view), { passive: true });
       const heading = el("div", "settings-heading");
       if (settingsReturnMenu) {
         const back = button("‹", closeSettings, "utility nav-step"); back.setAttribute("aria-label", "Back to options"); heading.append(back);
@@ -2486,7 +2500,8 @@
       for (const [preset, title] of [["15m", "15m"], ["1h", "1h"], ["today", "Today"]]) {
         const choice = button(title, () => toggleSilence(preset, view)); choice.dataset.silence = preset; presets.append(choice);
       }
-      view._silenceLabel = el("span", "", "Silence"); silence.append(view._silenceLabel, presets); view.append(silence);
+      view._silenceLabel = el("span", "", "Silence"); silence.append(view._silenceLabel, presets);
+      view.append(withHelp("silence", silence, presets.children));
       const tabs = el("div", "segments settings-tabs segmented-control"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "Settings sections");
       const panels = new Map(); view.append(tabs);
       for (const [id, title] of [["appearance", "Appearance"], ["delivery", "Delivery"], ["shortcuts", "Shortcuts"]]) {
@@ -2529,7 +2544,7 @@
         if (Array.isArray(options)) for (const [value, text] of options) { const option = el("option", "", text); option.value = value; input.append(option); }
         else if (options === "checkbox") input.type = "checkbox";
         else if (options === "text") { input.type = "text"; }
-        else { input.type = "number"; input.min = key === "idle_seconds" ? "10" : "2"; input.max = key === "idle_seconds" ? "3600" : "120"; input.step = "1"; input.required = true; input.title = key === "idle_seconds" ? "Seconds without keyboard or mouse activity before sending to mobile" : "Seconds before a status update collapses"; }
+        else { input.type = "number"; input.min = key === "idle_seconds" ? "10" : "2"; input.max = key === "idle_seconds" ? "3600" : "120"; input.step = "1"; input.required = true; }
         input.addEventListener("change", () => {
           if (!input.checkValidity()) { view._notice.textContent = input.validationMessage; return; }
           const value = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
@@ -2537,7 +2552,7 @@
           if (key === "placement" && value === "custom") patch.position = snapshot.settings?.position || { right: 16, top: 12 };
           saveSettings(patch, view);
         });
-        row.append(el("span", "", title), input); form.append(row);
+        row.append(el("span", "", title), input); form.append(withHelp(key, row, [input]));
         if (key === "placement") {
           const position = el("div", "setting-position"); view._position = position;
           for (const [axis, label] of [["right", "From right"], ["top", "From top"]]) {
@@ -2547,7 +2562,7 @@
               if (!input.checkValidity()) { view._notice.textContent = input.validationMessage; return; }
               saveSettings({ position: { ...snapshot.settings.position, [axis]: Number(input.value) } }, view);
             });
-            row.append(el("span", "", label), input); position.append(row);
+            row.append(el("span", "", label), input); position.append(withHelp(axis, row, [input]));
           }
           form.append(position);
         }
@@ -2606,6 +2621,14 @@
       if (!settingsBusy && document.activeElement !== input) input.value = values.position?.[input.dataset.position] || 0;
     }
     return view;
+  }
+  function positionSettingTooltips(view) {
+    const top = view.getBoundingClientRect().top;
+    for (const wrapper of view.querySelectorAll(".setting-with-help")) {
+      const tooltip = wrapper.lastElementChild;
+      if (!tooltip.offsetHeight) continue;
+      wrapper.toggleAttribute("data-tooltip-below", wrapper.getBoundingClientRect().top - top < tooltip.offsetHeight);
+    }
   }
   function canResize() {
     return current && !queue && !settingsOpen && !todosOpen && !barActions && !preview && !snapshot.remote;
@@ -2828,6 +2851,7 @@
     } else if (settingsOpen) {
       host.querySelector(".card")?.remove(); host.querySelector(".queue")?.remove(); card = null; renderedId = null;
       const view = renderSettings(); if (!view.isConnected) host.append(view);
+      positionSettingTooltips(view);
     } else if (queue) {
       host.querySelector(".card")?.remove();
       const list = renderQueue(); if (!list.isConnected) host.append(list); card = null; renderedId = null;

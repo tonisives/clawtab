@@ -1,0 +1,21 @@
+{
+  "silence": "Pause new desktop alerts for the selected duration. Pending messages stay in the queue.",
+  "placement": "Choose where the bar sits on the selected display.",
+  "move_corner": "Choose the corner used by Move in the message bar actions.",
+  "display": "Choose a display or let the bar follow your pointer.",
+  "delivery": "Choose ClawTab cards, macOS notifications, or both.",
+  "focus": "Choose whether the message bar follows macOS Focus and Do Not Disturb.",
+  "preview_seconds": "How long a status update stays open before the bar collapses.",
+  "hover_expand": "Open the current card when you hover over the bar.",
+  "hide_on_pane_focus": "The card and any reply draft return when you leave the pane.",
+  "keyboard_hints": "Double-tap Option while the bar has focus to show or hide key labels.",
+  "focus_shortcut": "Show and focus the bar from any app. Press again to return.",
+  "silence_shortcut": "Open the menu to hide, move, or silence the bar from any app.",
+  "sound": "Play a sound when a new ClawTab card appears.",
+  "menu_bar_icon": "Show the ClawTab notification controls in the macOS menu bar.",
+  "require_agent_identity": "Require an agent ID on messages from agent sessions.",
+  "mobile_when_idle": "Use the idle timer for mobile delivery. Locking or sleeping skips the wait.",
+  "idle_seconds": "Seconds without keyboard or mouse activity before sending pending messages to mobile.",
+  "right": "Distance from the display’s right edge, in points.",
+  "top": "Distance from the display’s top edge, in points."
+}

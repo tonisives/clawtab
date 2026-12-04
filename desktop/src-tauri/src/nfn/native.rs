@@ -105,6 +105,14 @@ pub fn html() -> String {
             include_str!("../../../../shared/src/nfn/surface.css"),
         )
         .replace(
+            "/* NFN_SETTING_TOOLTIP_CSS */",
+            include_str!("../../../../shared/src/nfn/setting-tooltip.css"),
+        )
+        .replace(
+            "/* NFN_SETTING_HELP */",
+            include_str!("../../../../shared/src/nfn/setting-help.json"),
+        )
+        .replace(
             "/* NFN_JS */",
             concat!(
                 include_str!("../../../../shared/src/nfn/vendor/marked.js"),
