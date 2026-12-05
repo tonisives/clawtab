@@ -15,9 +15,18 @@
   box-shadow: 0 3px 10px #0005;
   font-size: 12px;
   line-height: 1.4;
+  pointer-events: none;
   visibility: hidden;
 }
 .setting-with-help[data-tooltip-below] > .setting-tooltip { bottom: auto; top: 100%; }
-.setting-with-help:is(:hover:where(:not([data-native-pointer] *)), [data-native-hover], [data-setting-focus]) > .setting-tooltip {
+.setting-with-help[data-setting-focus] > .setting-tooltip { visibility: visible; }
+.setting-with-help[data-setting-pointer] > .setting-tooltip {
+  position: fixed;
+  inset: 0 auto auto 0;
+  max-width: min(17rem, calc(100vw - 8px));
+  transform: translate(
+    clamp(4px, calc(var(--setting-pointer-x) + 12px), calc(100vw - 100% - 4px)),
+    var(--setting-tooltip-y)
+  );
   visibility: visible;
 }

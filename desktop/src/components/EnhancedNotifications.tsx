@@ -1,4 +1,4 @@
-import { cloneElement, useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react"
+import { cloneElement, useCallback, useEffect, useId, useRef, useState, type PointerEvent, type ReactElement } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 import type { EnhancedNotificationSettings } from "../types"
@@ -89,14 +89,26 @@ function NotificationSetting({ name, label, children, checkbox = false }: {
   checkbox?: boolean
 }) {
   const id = useId()
+  const tooltip = useRef<HTMLSpanElement>(null)
   const control = cloneElement(children, { "aria-describedby": id })
+  const trackPointer = ({ currentTarget, pointerType, clientX, clientY }: PointerEvent<HTMLDivElement>) => {
+    if (pointerType !== "mouse" || !tooltip.current) return
+    currentTarget.setAttribute("data-setting-pointer", "")
+    const height = tooltip.current.offsetHeight
+    const top = clientY + 18 + height <= innerHeight - 4 ? clientY + 18 : Math.max(4, clientY - height - 8)
+    currentTarget.style.setProperty("--setting-pointer-x", `${clientX}px`)
+    currentTarget.style.setProperty("--setting-tooltip-y", `${top}px`)
+  }
   return <div className="setting-with-help"
+    onPointerEnter={trackPointer}
+    onPointerMove={trackPointer}
+    onPointerLeave={event => event.currentTarget.removeAttribute("data-setting-pointer")}
     onFocus={event => event.currentTarget.setAttribute("data-setting-focus", "")}
     onBlur={event => event.currentTarget.removeAttribute("data-setting-focus")}>
     <label className={checkbox ? "checkbox-label" : "nfn-setting-label"}>
       {checkbox ? <>{control}{label}</> : <>{label}{control}</>}
     </label>
-    <span className="setting-tooltip" id={id} role="tooltip">{settingHelp[name]}</span>
+    <span ref={tooltip} className="setting-tooltip" id={id} role="tooltip">{settingHelp[name]}</span>
   </div>
 }
 

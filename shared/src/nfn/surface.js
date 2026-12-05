@@ -2486,6 +2486,16 @@
         wrapper.addEventListener("focusout", event => {
           if (!wrapper.contains(event.relatedTarget)) wrapper.removeAttribute("data-setting-focus");
         });
+        const trackPointer = event => {
+          if (event.pointerType === "mouse" && !host.hasAttribute("data-native-pointer")) {
+            positionPointerTooltip(wrapper, event.clientX, event.clientY);
+          }
+        };
+        wrapper.addEventListener("pointerenter", trackPointer);
+        wrapper.addEventListener("pointermove", trackPointer);
+        wrapper.addEventListener("pointerleave", () => {
+          if (!host.hasAttribute("data-native-pointer")) wrapper.removeAttribute("data-setting-pointer");
+        });
         wrapper.append(row, tooltip);
         return wrapper;
       };
@@ -2629,6 +2639,13 @@
       if (!tooltip.offsetHeight) continue;
       wrapper.toggleAttribute("data-tooltip-below", wrapper.getBoundingClientRect().top - top < tooltip.offsetHeight);
     }
+  }
+  function positionPointerTooltip(wrapper, x, y) {
+    wrapper.setAttribute("data-setting-pointer", "");
+    const height = wrapper.lastElementChild.offsetHeight;
+    const top = y + 18 + height <= innerHeight - 4 ? y + 18 : Math.max(4, y - height - 8);
+    wrapper.style.setProperty("--setting-pointer-x", `${x}px`);
+    wrapper.style.setProperty("--setting-tooltip-y", `${top}px`);
   }
   function canResize() {
     return current && !queue && !settingsOpen && !todosOpen && !barActions && !preview && !snapshot.remote;
@@ -3082,7 +3099,7 @@
   hintOverlay.setAttribute("aria-hidden", "true"); document.body.append(hintOverlay);
   function hasWindowFocus() { return nativeWindowFocus ?? document.hasFocus(); }
   let pointerInside = false;
-  let nativePointer = null, nativeCursor = "default", nativeHovered = new Set();
+  let nativePointer = null, nativeCursor = "default", nativeHovered = new Set(), nativeSettingHover = null;
   // WebKit suppresses CSS hover in non-key macOS windows. Share the native
   // pointer path used by the title bar while preserving passive keyboard focus.
   function syncNativePointerHover() {
@@ -3095,6 +3112,10 @@
     for (const node of nativeHovered) if (!next.has(node)) node.removeAttribute("data-native-hover");
     for (const node of next) if (!nativeHovered.has(node)) node.setAttribute("data-native-hover", "");
     nativeHovered = next;
+    const setting = target?.closest(".setting-with-help") ?? null;
+    if (nativeSettingHover !== setting) nativeSettingHover?.removeAttribute("data-setting-pointer");
+    nativeSettingHover = setting;
+    if (setting) positionPointerTooltip(setting, nativePointer.x, nativePointer.y);
     let cursor = next.size ? getComputedStyle(target).cursor : "default";
     if (cursor === "auto" && target.closest('a[href]')) cursor = "pointer";
     if (cursor === "auto" && (target.closest('textarea,[contenteditable="true"]') || target instanceof HTMLInputElement && ["text", "search", "url", "email", "password", "number", "tel"].includes(target.type))) cursor = "text";

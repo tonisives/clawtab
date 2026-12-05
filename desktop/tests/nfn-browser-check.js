@@ -550,14 +550,28 @@
   const paneTooltip = helpFor(paneSetting);
   const paneRow = paneSetting.closest(".setting-with-help");
   const paneBounds = paneRow.getBoundingClientRect();
-  window.nfn.receive({ type: "pointer_focus", active: true, x: paneBounds.left + 2, y: paneBounds.top + paneBounds.height / 2 });
+  const x = Math.round(paneBounds.left + 2), y = Math.round(paneBounds.top + paneBounds.height / 2);
+  window.nfn.receive({ type: "pointer_focus", active: true, x, y });
   assert(getComputedStyle(paneTooltip).visibility === "visible" && paneTooltip.textContent.includes("reply draft"), "passive native hover shows the tmux setting tooltip");
-  assert(paneTooltip.getBoundingClientRect().top >= settingsView.getBoundingClientRect().top, "the tooltip fits inside the settings panel");
+  const firstTooltipBounds = paneTooltip.getBoundingClientRect();
+  assert(Math.abs(firstTooltipBounds.left - x - 12) < 1 && Math.abs(firstTooltipBounds.top - y - 18) < 1, "the tooltip opens beside the native pointer");
+  window.nfn.receive({ type: "pointer_focus", active: true, x: x + 48, y: y + 4 });
+  const secondTooltipBounds = paneTooltip.getBoundingClientRect();
+  assert(Math.abs(secondTooltipBounds.left - firstTooltipBounds.left - 48) < 1 && Math.abs(secondTooltipBounds.top - firstTooltipBounds.top - 4) < 1,
+    "native pointer movement repositions the tooltip within the same row");
   window.nfn.receive({ type: "pointer_focus", active: false });
   assert(getComputedStyle(paneTooltip).visibility === "hidden", "leaving the row hides its tooltip");
+  surface.removeAttribute("data-native-pointer");
+  paneRow.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse", clientX: innerWidth - 16, clientY: innerHeight - 16 }));
+  const edgeTooltip = paneTooltip.getBoundingClientRect();
+  assert(getComputedStyle(paneTooltip).visibility === "visible" && edgeTooltip.right <= innerWidth - 4 && edgeTooltip.bottom <= innerHeight - 24,
+    "DOM hover keeps the tooltip visible at viewport edges and opens above the pointer");
+  paneRow.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+  assert(getComputedStyle(paneTooltip).visibility === "hidden", "leaving a row with the DOM pointer hides its tooltip");
   duration.focus();
   assert(document.activeElement === duration, "the status duration accepts keyboard focus");
-  assert(getComputedStyle(helpFor(duration)).visibility === "visible", "keyboard focus reveals a setting tooltip");
+  assert(getComputedStyle(helpFor(duration)).visibility === "visible" && getComputedStyle(helpFor(duration)).position === "absolute",
+    "keyboard focus reveals a tooltip anchored to its setting");
   duration.blur();
   document.querySelector('[data-setting="menu_bar_icon"]').click(); await sleep(30);
   assert(!window.fixture.settings.menu_bar_icon && window.fixture.calls.at(-1).patch.menu_bar_icon === false, "the daemon menu bar icon can be disabled from inline settings");
