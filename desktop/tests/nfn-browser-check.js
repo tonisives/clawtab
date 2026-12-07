@@ -615,7 +615,7 @@
   openBarActions();
   const actionsView = document.querySelector(".bar-actions-view");
   assert(actionsView.parentElement === document.querySelector("#surface") && getComputedStyle(cardBeforeActions).display === "none", "the actions open inside the message bar");
-  assert([...actionsView.querySelectorAll("button[aria-keyshortcuts]:not([hidden]) kbd")].map(key => key.textContent).join("") === "HMS123", "the action and duration buttons show their shortcuts");
+  assert([...actionsView.querySelectorAll("button[aria-keyshortcuts]:not([hidden]) kbd")].map(key => key.textContent).join("") === "HMS513", "the action and duration buttons show their shortcuts");
   const todayButton = actionsView.querySelector('.silence-choice[data-silence="today"]');
   const todayLabel = document.createRange();
   todayLabel.selectNodeContents(todayButton.querySelector("span"));
@@ -641,7 +641,7 @@
   assert(document.querySelector("#surface").classList.contains("empty") && !window.fixture.settings.silence, "H hides the message bar without silencing it");
   window.nfn.receive({ type: "latest" });
   assert(document.querySelector("h1").textContent === "Job failed", "H leaves pending messages available");
-  for (const [key, preset] of [["s", "15m"], ["1", "15m"], ["2", "1h"], ["3", "today"]]) {
+  for (const [key, preset] of [["s", "15m"], ["1", "1h"], ["5", "15m"], ["3", "today"]]) {
     openBarActions();
     if (key === "s") chooseBarAction("ArrowLeft");
     chooseBarAction(key); await sleep(30);

@@ -120,7 +120,7 @@ Press **Ctrl+Alt+B** from any app to open the message bar actions.
 
 - **H** hides the bar. Pending messages stay in the queue.
 - **M** moves the bar to the top right by default. Choose any corner under **Notifications → Appearance → Move corner**.
-- **1** silences for 15 minutes, **2** for one hour, and **3** for the rest of today.
+- **1** silences for one hour, **5** for 15 minutes, and **3** for the rest of today.
 - **S** or **Enter** applies the selected duration. One hour is selected when the view opens. Use the arrow keys to change it.
 - **R** resumes messages while silence is active.
 

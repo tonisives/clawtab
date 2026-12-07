@@ -2447,7 +2447,7 @@
       const silence = action("S", "Silence messages", () => setSilence(barActions.duration, view));
       const choices = el("div", "silence-choices");
       choices.setAttribute("role", "group"); choices.setAttribute("aria-label", "Duration");
-      for (const [key, preset, label] of [["1", "15m", "15 minutes"], ["2", "1h", "1 hour"], ["3", "today", "Rest of today"]]) {
+      for (const [key, preset, label] of [["5", "15m", "15 minutes"], ["1", "1h", "1 hour"], ["3", "today", "Rest of today"]]) {
         const choice = action(key, label, () => setSilence(preset, view), "silence-choice");
         choice.dataset.silence = preset;
         choice.addEventListener("focus", () => {
