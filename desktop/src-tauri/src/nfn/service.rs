@@ -2300,6 +2300,9 @@ fn resolve_source_at(
     } else {
         tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"])?
     };
+    if pid.is_empty() {
+        return Err(format!("Pane {pane} is no longer available"));
+    }
     let cwd = if crate::managed::is_managed(pane) {
         crate::terminal_backend::get_pane_path(pane)?
     } else {

@@ -50,6 +50,8 @@ test('notification cards use live alerts, preserve machine identity, and clear o
 
 test('mobile notification count includes alerts even when auto-yes hides questions', () => {
   const countModules = {
+    './useDemoMode': { useDemoMode: () => false },
+    '../demo/messages': { useDemoMessages: select => select({ records: [] }) },
     '@clawtab/shared': { messagePending: record => record.status === 'pending' },
     '../store/messages': { useMessageStore: select => select({ records: [] }), uncoveredAlerts: (_, processes) => processes, questionMessage: () => null },
     '../store/notifications': { useNotificationStore: select => select({ questions: [] }) },
@@ -65,6 +67,7 @@ test('mobile notification count includes alerts even when auto-yes hides questio
     '../store/auth': { useAuthStore: select => select({ isAuthenticated: true, loading: false }) },
     '../hooks/usePendingMessageCount': load('remote/src/hooks/usePendingMessageCount.ts', countModules),
     '../hooks/useResponsive': { useResponsive: () => ({ isSplitView: false }) },
+    '../hooks/useDemoMode': { useDemoMode: () => false },
   });
   const button = nodes(NotificationsMenuButton({ countOnly: true, hideWhenEmpty: true })).find(node => node.type === 'Pressable');
   assert.ok(button);

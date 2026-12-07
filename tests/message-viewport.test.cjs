@@ -180,20 +180,27 @@ test("web host keeps full height through route entry and follows the outer keybo
   const source = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "../remote/src/components/MessageSurface.web.tsx"), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
+  const keyboard = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "../remote/src/lib/messageKeyboardViewport.ts"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports: keyboard });
   const dependencies = {
     react: { useRef: current => ({ current }), useState: value => [value, () => {}], useCallback: callback => callback, useEffect: callback => effects.push(callback) },
     "react/jsx-runtime": { jsx: (type, props) => ({ type, props }) },
     "../lib/messageSurfaceDocument.generated": { default: "fixture" },
     "../lib/messageSurfaceBootstrap": { messageSurfaceInitialDocument: document => document },
+    "../lib/messageKeyboardViewport": keyboard,
   };
-  const window = { innerHeight: 800, visualViewport: viewport, addEventListener() {}, removeEventListener() {} };
+  const window = { innerHeight: 800, visualViewport: viewport, addEventListener() {}, removeEventListener() {},
+    requestAnimationFrame: callback => { frames.push(callback); return frames.length; }, cancelAnimationFrame() {},
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) };
   vm.runInNewContext(source, { exports, require: name => dependencies[name],
     requestAnimationFrame: callback => { frames.push(callback); return frames.length; }, cancelAnimationFrame() {},
     window });
   const tree = exports.MessageSurface({ snapshot: {}, onCommand: async () => ({}) });
   let top = 100;
   const frame = tree.props.ref.current = { style: {}, getBoundingClientRect: () => ({ top }) };
-  const cleanup = effects[0]();
+  const cleanups = effects.map(effect => effect());
   const flush = () => { while (frames.length) frames.shift()(); };
   flush(); assert.equal(frame.style.maxHeight, "");
   top = 60; // Route entrance finishes without firing visualViewport.resize.
@@ -203,7 +210,7 @@ test("web host keeps full height through route entry and follows the outer keybo
   viewport.height = 800; viewport.offsetTop = 0; listeners.resize(); flush(); assert.equal(frame.style.maxHeight, "");
   window.innerHeight = viewport.height = 450; listeners.resize(); flush();
   assert.equal(frame.style.maxHeight, "", "layout viewport resizing already constrains the frame");
-  cleanup(); assert.deepEqual(Object.keys(listeners), []);
+  cleanups.forEach(cleanup => cleanup?.()); assert.deepEqual(Object.keys(listeners), []);
 });
 
 test("inline shell input retains focus and its cached scroll position during keyboard layout", () => {
