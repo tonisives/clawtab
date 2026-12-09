@@ -54,10 +54,11 @@ tmux run-shell -b "$listener_command"
 
 # When entering a window, prefer a pane with an active question. The helper
 # intentionally does nothing otherwise, preserving tmux's remembered active
-# pane for that window.
+# pane for that window. It runs in the background so a slow helper cannot
+# block tmux input; the second argument is the active pane when the hook fired.
 priority_pane_script="$CURRENT_DIR/scripts/select-priority-pane.sh"
 tmux set-hook -g 'after-select-window[110]' \
-    "run-shell '$priority_pane_script \"#{window_id}\"'"
+    "run-shell -b '$priority_pane_script \"#{window_id}\" \"#{P:#{?pane_active,#{pane_id},}}\"'"
 
 # rename-window disables automatic-rename. Remember explicit renames too,
 # including when the chosen name equals the last generated title.

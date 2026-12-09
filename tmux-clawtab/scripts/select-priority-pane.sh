@@ -5,8 +5,15 @@
 set -u
 
 window_id="${1:-}"
+hook_pane="${2:-}"
 [ -n "$window_id" ] || exit 0
-[ "$(tmux display-message -p -t "$window_id" '#{window_zoomed_flag}' 2>/dev/null)" = "1" ] && exit 0
+read -r zoomed active_pane <<EOF
+$(tmux display-message -p -t "$window_id" '#{window_zoomed_flag} #{pane_id}' 2>/dev/null)
+EOF
+[ "${zoomed:-}" = "1" ] && exit 0
+# The hook runs in the background. If a pane was selected after it fired
+# (a key, a click or a ClawTab focus), keep that choice.
+[ -n "$hook_pane" ] && [ "${active_pane:-}" != "$hook_pane" ] && exit 0
 
 target_pane="$({
     tmux list-panes -t "$window_id" \
