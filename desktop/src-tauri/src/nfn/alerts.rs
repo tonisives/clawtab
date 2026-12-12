@@ -102,6 +102,7 @@ mod tests {
         vec![AgentActivity {
             pane_id: "%1".into(),
             last_action_at_ms: None,
+            last_input_at_ms: None,
             working: body.is_none(),
             asking: false,
             alert: body.map(str::to_owned),

@@ -243,6 +243,9 @@ pub struct AgentActivity {
     /// Unix milliseconds of the latest agent event or output change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_action_at_ms: Option<u64>,
+    /// Unix milliseconds of the latest message the user wrote to the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_input_at_ms: Option<u64>,
     pub working: bool,
     pub asking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -689,6 +692,7 @@ mod tests {
         let activity = vec![AgentActivity {
             pane_id: "%12".to_string(),
             last_action_at_ms: Some(1_700_000_000_000),
+            last_input_at_ms: Some(1_690_000_000_000),
             working: true,
             asking: false,
             alert: None,

@@ -705,10 +705,11 @@ fn process_inbox(
         runtime.wake_question_detection();
         for pane_id in runtime.event_panes(&event) {
             let mut activity = agent_activity.lock().clone();
-            let last_action_at_ms = activity
+            let (last_action_at_ms, last_input_at_ms) = activity
                 .iter()
                 .find(|item| item.pane_id == pane_id)
-                .and_then(|item| item.last_action_at_ms);
+                .map(|item| (item.last_action_at_ms, item.last_input_at_ms))
+                .unwrap_or_default();
             let size_warning = activity
                 .iter()
                 .find(|item| item.pane_id == pane_id)
@@ -730,6 +731,8 @@ fn process_inbox(
                     last_action_at_ms,
                 );
                 item.alert = size_warning;
+                // The detector woken above reads new input from the session.
+                item.last_input_at_ms = last_input_at_ms;
                 activity.push(item);
             }
             activity.sort_by(|left, right| left.pane_id.cmp(&right.pane_id));
@@ -781,6 +784,7 @@ fn activity_from_hook_state(
     AgentActivity {
         pane_id: pane_id.to_string(),
         last_action_at_ms: previous_action_at_ms.max(state.last_action_at_ms(provider)),
+        last_input_at_ms: None,
         working: state.state == HookAgentState::Working && state.attention.is_none(),
         asking: !auto_yes && (state.state == HookAgentState::Waiting || state.attention.is_some()),
         alert: None,

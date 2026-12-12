@@ -1684,6 +1684,7 @@ struct ActivityTracker {
     last_changed: HashMap<String, Instant>,
     last_action_at_ms: HashMap<String, u64>,
     last_action_output: HashMap<String, String>,
+    last_input_at_ms: HashMap<String, u64>,
 }
 
 /// Codex emits `PermissionRequest`, but no matching permission-resolved event
@@ -1952,6 +1953,12 @@ impl ActivityTracker {
                     .as_millis() as u64;
                 self.last_action_at_ms.insert(pane_id.clone(), timestamp);
             }
+            if let Some(timestamp) = session_activity
+                .get(pane_id)
+                .and_then(|info| info.last_input_at_ms)
+            {
+                self.last_input_at_ms.insert(pane_id.clone(), timestamp);
+            }
             if let Some(hook_state) = hook_runtime.pane_state(pane_id, *provider) {
                 if let Some(timestamp) = hook_state.last_action_at_ms(*provider) {
                     self.last_action_at_ms
@@ -1966,6 +1973,7 @@ impl ActivityTracker {
                 activity.push(AgentActivity {
                     pane_id: pane_id.clone(),
                     last_action_at_ms: self.last_action_at_ms.get(pane_id).copied(),
+                    last_input_at_ms: self.last_input_at_ms.get(pane_id).copied(),
                     working: working && alert.is_none(),
                     asking,
                     alert,
@@ -1984,6 +1992,7 @@ impl ActivityTracker {
             activity.push(AgentActivity {
                 pane_id: pane_id.clone(),
                 last_action_at_ms: self.last_action_at_ms.get(pane_id).copied(),
+                last_input_at_ms: self.last_input_at_ms.get(pane_id).copied(),
                 working: working && !asking && alert.is_none(),
                 asking,
                 alert,
@@ -2007,6 +2016,8 @@ impl ActivityTracker {
         self.last_action_at_ms
             .retain(|pane_id, _| seen_panes.contains(pane_id));
         self.last_action_output
+            .retain(|pane_id, _| seen_panes.contains(pane_id));
+        self.last_input_at_ms
             .retain(|pane_id, _| seen_panes.contains(pane_id));
 
         activity.sort_by(|left, right| left.pane_id.cmp(&right.pane_id));
@@ -2157,6 +2168,20 @@ fn resolve_q_group_job(
     (None, None)
 }
 
+fn session_activity_for_pane(
+    codex_thread: Option<&str>,
+    pane_pid: &str,
+    provider: ProcessProvider,
+    snapshot: &ProcessSnapshot,
+) -> SessionActivity {
+    codex_thread
+        .and_then(crate::agent_session::codex_session_activity_for_thread)
+        .unwrap_or_else(|| SessionActivity {
+            last_input_at_ms: crate::agent_session::last_input_at_ms(pane_pid, provider, snapshot),
+            ..SessionActivity::default()
+        })
+}
+
 /// Detect Claude processes and return their details for question parsing.
 #[allow(clippy::too_many_lines)]
 fn detect_question_processes(
@@ -2218,12 +2243,10 @@ fn detect_question_processes(
             pane_title,
             cwd,
         );
-        if let Some(info) = thread_id
-            .as_deref()
-            .and_then(crate::agent_session::codex_session_activity_for_thread)
-        {
-            session_activity.insert(pane_id.to_string(), info);
-        }
+        session_activity.insert(
+            pane_id.to_string(),
+            session_activity_for_pane(thread_id.as_deref(), pane_pid, provider, process_snapshot),
+        );
         log::debug!(
             "[questions] pane {} pid {} detected as {:?}",
             pane_id,
@@ -2298,12 +2321,10 @@ fn detect_question_processes(
             info.launch.metadata.get("title").map_or("", String::as_str),
             &info.launch.cwd,
         );
-        if let Some(activity) = thread_id
-            .as_deref()
-            .and_then(crate::agent_session::codex_session_activity_for_thread)
-        {
-            session_activity.insert(info.id.clone(), activity);
-        }
+        session_activity.insert(
+            info.id.clone(),
+            session_activity_for_pane(thread_id.as_deref(), &pane_pid, provider, process_snapshot),
+        );
         let (group, job) =
             resolve_q_group_job(&info.id, &info.launch.cwd, &running_panes, &match_entries);
         let hook_state = hook_runtime.pane_state(&info.id, provider);
@@ -2934,6 +2955,47 @@ mod tests {
         sessions.get_mut("%1").unwrap().last_action_at_ms = Some(1700000060000);
         let changed = tracker.update_with_hooks(&[process], &no_questions, now, &hooks, &sessions);
         assert_eq!(changed[0].last_action_at_ms, Some(1700000060000));
+    }
+
+    #[test]
+    fn input_time_ignores_agent_output() {
+        use crate::agent_hooks::HookRuntime;
+        use crate::agent_session::SessionActivity;
+        use std::collections::HashMap;
+
+        let now = Instant::now();
+        let hooks = HookRuntime::default();
+        let no_questions = HashSet::new();
+        let input = |time| {
+            HashMap::from([(
+                "%1".to_string(),
+                SessionActivity {
+                    last_input_at_ms: time,
+                    ..SessionActivity::default()
+                },
+            )])
+        };
+        let mut tracker = ActivityTracker::default();
+        let mut process = agent_with_layout("%1", "ready", "old output", 20, 120, 40);
+        // A session file caught mid-write keeps the known time.
+        for (output, recorded, expected) in [
+            ("old output", Some(1000), Some(1000)),
+            ("new output", Some(1000), Some(1000)),
+            ("more output", None, Some(1000)),
+            ("more output", Some(2000), Some(2000)),
+        ] {
+            process.7 = output.into();
+            let activity = tracker.update_with_hooks(
+                &[process.clone()],
+                &no_questions,
+                now,
+                &hooks,
+                &input(recorded),
+            );
+            assert_eq!(activity[0].last_input_at_ms, expected);
+        }
+        tracker.update(&[], &no_questions, now);
+        assert!(tracker.last_input_at_ms.is_empty());
     }
 
     #[test]

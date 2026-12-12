@@ -182,6 +182,7 @@ mod tests {
         AgentActivity {
             pane_id: "%1".into(),
             last_action_at_ms: Some(at),
+            last_input_at_ms: None,
             working,
             asking,
             alert: None,

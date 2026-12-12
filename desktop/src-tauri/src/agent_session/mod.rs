@@ -26,6 +26,7 @@ use std::process::Command;
 #[derive(Default)]
 pub(crate) struct SessionActivity {
     pub last_action_at_ms: Option<u64>,
+    pub last_input_at_ms: Option<u64>,
     pub file_size_bytes: Option<u64>,
 }
 
@@ -349,6 +350,48 @@ pub fn resolve_session_info_for_provider_with_cwd_fast(
     cwd: Option<&str>,
 ) -> SessionInfo {
     resolve_session_info_for_provider_with_cwd_mode(pane_pid, provider, snapshot, cwd, false)
+}
+
+/// When the user last wrote to the agent, in Unix milliseconds.
+pub(crate) fn last_input_at_ms(
+    pane_pid: &str,
+    provider: ProcessProvider,
+    snapshot: &ProcessSnapshot,
+) -> Option<u64> {
+    use std::time::{Duration, Instant};
+    type Cache = HashMap<(String, ProcessProvider), (Instant, Option<i64>)>;
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<Cache>> = std::sync::OnceLock::new();
+
+    let time = match provider {
+        ProcessProvider::Shell => None,
+        ProcessProvider::Claude => claude::last_user_message_at(pane_pid, Some(snapshot)),
+        _ => {
+            // These providers query a database, too slow for every activity poll.
+            let cache = CACHE.get_or_init(Default::default);
+            let key = (pane_pid.to_string(), provider);
+            let cached = cache.lock().get(&key).copied();
+            match cached {
+                Some((at, time)) if at.elapsed() < Duration::from_secs(10) => time,
+                _ => {
+                    let time = resolve_session_info_for_provider_with_cwd_fast(
+                        pane_pid,
+                        Some(provider),
+                        Some(snapshot),
+                        None,
+                    )
+                    .last_user_message_at;
+                    common::insert_bounded(
+                        &mut cache.lock(),
+                        key,
+                        (Instant::now(), time),
+                        common::SESSION_CACHE_MAX_ENTRIES,
+                    );
+                    time
+                }
+            }
+        }
+    };
+    time.and_then(|time| u64::try_from(time).ok())
 }
 
 /// Resolve the session identity needed by pane lists.

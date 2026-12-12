@@ -3672,6 +3672,7 @@ mod tests {
                 working: false,
                 asking: false,
                 last_action_at_ms: None,
+                last_input_at_ms: None,
                 alert: None,
             }];
             assert!(!resolve_resumed_completions(&store, &activity).unwrap());
@@ -3731,6 +3732,7 @@ mod tests {
             working: false,
             asking: false,
             last_action_at_ms: None,
+            last_input_at_ms: None,
             alert: Some("Context compacting".into()),
         }];
         for timestamp in [

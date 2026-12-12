@@ -113,17 +113,26 @@ pub(super) fn read_latest_jsonl<T>(
     path: &std::path::Path,
     extract: impl Fn(&serde_json::Value) -> Option<T>,
 ) -> Option<T> {
+    read_latest_jsonl_after(path, 0, extract)
+}
+
+/// Like `read_latest_jsonl`, ignoring records before the `floor` byte offset.
+fn read_latest_jsonl_after<T>(
+    path: &std::path::Path,
+    floor: u64,
+    extract: impl Fn(&serde_json::Value) -> Option<T>,
+) -> Option<T> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let mut position = file.metadata().ok()?.len();
     let mut remainder = Vec::new();
-    while position > 0 {
-        let start = position.saturating_sub(64 * 1024);
+    while position > floor {
+        let start = position.saturating_sub(64 * 1024).max(floor);
         let mut bytes = vec![0; (position - start) as usize];
         file.seek(SeekFrom::Start(start)).ok()?;
         file.read_exact(&mut bytes).ok()?;
         bytes.extend_from_slice(&remainder);
-        let first_complete = if start == 0 {
+        let first_complete = if start == floor {
             0
         } else {
             bytes
@@ -166,34 +175,62 @@ fn cached_message_time(
     action: bool,
     is_message: impl Fn(&serde_json::Value) -> bool,
 ) -> Option<i64> {
-    type Entry = (Option<std::time::SystemTime>, u64, Option<i64>);
+    struct Entry {
+        modified: Option<std::time::SystemTime>,
+        len: u64,
+        // Records before this offset are already reflected in `timestamp`.
+        scanned: u64,
+        timestamp: Option<i64>,
+    }
     type Key = (std::path::PathBuf, bool);
-    static CACHE: std::sync::OnceLock<
-        parking_lot::Mutex<HashMap<Key, Entry>>,
-    > = std::sync::OnceLock::new();
+    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HashMap<Key, Entry>>> =
+        std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
     let metadata = std::fs::metadata(path).ok()?;
     let modified = metadata.modified().ok();
     let len = metadata.len();
     let key = (path.to_path_buf(), action);
-    if let Some(entry) = cache.lock().get(&key) {
-        if entry.0 == modified && entry.1 == len {
-            return entry.2;
-        }
-    }
-    let timestamp = read_latest_jsonl(path, |value| {
+    // Sessions only grow, so an active one needs just its new records read.
+    let (floor, previous) = match cache.lock().get(&key) {
+        Some(entry) if entry.modified == modified && entry.len == len => return entry.timestamp,
+        Some(entry) if entry.len < len => (entry.scanned, entry.timestamp),
+        _ => (0, None),
+    };
+    let timestamp = read_latest_jsonl_after(path, floor, |value| {
         if !is_message(value) {
             return None;
         }
         chrono::DateTime::parse_from_rfc3339(value.get("timestamp")?.as_str()?)
             .ok()
             .map(|time| time.timestamp_millis())
-    });
+    })
+    .or(previous);
+    // Read an unfinished last record again once it is complete.
+    let scanned = if ends_with_newline(path, len) {
+        len
+    } else {
+        floor
+    };
     insert_bounded(
         &mut cache.lock(),
         key,
-        (modified, len, timestamp),
+        Entry {
+            modified,
+            len,
+            scanned,
+            timestamp,
+        },
         SESSION_CACHE_MAX_ENTRIES,
     );
     timestamp
+}
+
+fn ends_with_newline(path: &std::path::Path, len: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut last = [0];
+    len > 0
+        && std::fs::File::open(path).is_ok_and(|mut file| {
+            file.seek(SeekFrom::Start(len - 1)).is_ok() && file.read_exact(&mut last).is_ok()
+        })
+        && last == [b'\n']
 }

@@ -152,6 +152,8 @@ pub(crate) fn session_activity_for_thread(thread_id: &str) -> Option<SessionActi
     let path = rollout_path(thread_id)?;
     Some(SessionActivity {
         last_action_at_ms: read_last_action_at(&path).and_then(|time| u64::try_from(time).ok()),
+        last_input_at_ms: read_last_user_message_at(&path)
+            .and_then(|time| u64::try_from(time).ok()),
         file_size_bytes: session_file_size(&path),
     })
 }

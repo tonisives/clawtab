@@ -97,20 +97,12 @@ pub(super) fn resolve_session_info(
         info.session_started_at = Some(local.format("%Y-%m-%d %H:%M").to_string());
     }
 
-    let projects = dirs::home_dir()
-        .unwrap_or_default()
-        .join(".claude/projects");
-    let Some(jsonl_path) = session_transcript_paths(&projects, &session.cwd, &session.session_id)
-        .into_iter()
-        .find(|path| path.is_file())
-    else {
+    let Some(jsonl_path) = transcript_path(&session) else {
         return info;
     };
 
     let messages = read_session_messages(&jsonl_path);
-    info.last_user_message_at = super::common::last_user_message_at(&jsonl_path, |value| {
-        extract_user_text_from_jsonl_line(&value.to_string()).is_some()
-    });
+    info.last_user_message_at = super::common::last_user_message_at(&jsonl_path, is_user_input);
     info.first_query = messages.first;
     info.last_query = messages.last;
     info.token_count = messages.token_count;
@@ -119,6 +111,66 @@ pub(super) fn resolve_session_info(
     info.title = messages.title;
 
     info
+}
+
+pub(super) fn last_user_message_at(
+    pane_pid: &str,
+    snapshot: Option<&ProcessSnapshot>,
+) -> Option<i64> {
+    let path = transcript_path(&live_session(pane_pid, snapshot)?)?;
+    super::common::last_user_message_at(&path, is_user_input)
+}
+
+fn transcript_path(session: &SessionFile) -> Option<PathBuf> {
+    let projects = dirs::home_dir()
+        .unwrap_or_default()
+        .join(".claude/projects");
+    session_transcript_paths(&projects, &session.cwd, &session.session_id)
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+/// Whether the user wrote this record. Claude also stores task notifications,
+/// agent messages, and scheduled prompts as user messages.
+fn is_user_input(value: &serde_json::Value) -> bool {
+    let text = |value: &serde_json::Value, key: &str| {
+        value
+            .get(key)
+            .and_then(|value| value.as_str())
+            .map(str::to_owned)
+    };
+    let human = |value: &serde_json::Value| {
+        value
+            .pointer("/origin/kind")
+            .and_then(|kind| kind.as_str())
+            .map(|kind| kind == "human")
+    };
+    let is_meta = |value: &serde_json::Value| {
+        value.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true)
+    };
+    match text(value, "type").as_deref() {
+        // Messages sent while Claude is working are stored as attachments.
+        Some("attachment") => value.get("attachment").is_some_and(|attachment| {
+            text(attachment, "type").as_deref() == Some("queued_command")
+                && human(attachment).unwrap_or_else(|| {
+                    text(attachment, "commandMode").as_deref() == Some("prompt")
+                        && !is_meta(attachment)
+                })
+        }),
+        // Slash commands and older sessions have no origin.
+        Some("user") => human(value).unwrap_or_else(|| {
+            !matches!(
+                text(value, "promptSource").as_deref(),
+                Some("system" | "sdk")
+            ) && value
+                .get("isCompactSummary")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+                && extract_user_text_from_jsonl_line(&value.to_string())
+                    .is_some_and(|text| !text.starts_with("[Request interrupted by user"))
+        }),
+        _ => false,
+    }
 }
 
 pub(super) fn session_transcript_paths(
@@ -416,6 +468,101 @@ fn read_latest_selection(path: &std::path::Path) -> Option<(String, Option<Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_time_counts_only_what_the_user_wrote() {
+        use std::io::Write;
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("session.jsonl");
+        let mut file = std::fs::File::create(&path).expect("file");
+        let mut hour = 0;
+        let mut append = |record: &str| {
+            hour += 1;
+            let timestamp = format!("2026-12-12T{hour:02}:00:00Z");
+            let mut record: serde_json::Value = serde_json::from_str(record).expect("record");
+            record["timestamp"] = timestamp.clone().into();
+            writeln!(file, "{record}").expect("append");
+            let written = chrono::DateTime::parse_from_rfc3339(&timestamp)
+                .expect("time")
+                .timestamp_millis();
+            let found = super::super::common::last_user_message_at(&path, super::is_user_input);
+            (found, Some(written))
+        };
+
+        let mut last = None;
+        for (written_by_user, record) in [
+            (
+                false,
+                r#"{"type":"user","isMeta":true,"message":{"content":"Skill text"}}"#,
+            ),
+            (
+                true,
+                r#"{"type":"user","message":{"content":"older session prompt"}}"#,
+            ),
+            (
+                true,
+                r#"{"type":"user","origin":{"kind":"human"},"promptSource":"typed","message":{"content":"fix it"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Done"}]}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
+            ),
+            (
+                true,
+                r#"{"type":"user","origin":{"kind":"human"},"promptSource":"typed","message":{"content":"<pasted_content id=\"1\">log</pasted_content>"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","origin":{"kind":"task-notification"},"promptSource":"system","message":{"content":"Task finished"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","origin":{"kind":"peer"},"isMeta":true,"message":{"content":"Another Claude session sent a message"}}"#,
+            ),
+            (
+                true,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},"prompt":"30GB locally"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer"},"prompt":"hand-back"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"attachment","attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"finished"}}"#,
+            ),
+            (
+                true,
+                r#"{"type":"user","message":{"content":"<command-name>/compact</command-name>"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","message":{"content":"<local-command-stdout>Compacted</local-command-stdout>"}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","isCompactSummary":true,"message":{"content":"This session is being continued from a previous conversation that ran out of context."}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+            ),
+            (
+                false,
+                r#"{"type":"system","subtype":"away_summary","content":"Goal"}"#,
+            ),
+        ] {
+            let (found, written) = append(record);
+            if written_by_user {
+                last = written;
+            }
+            assert_eq!(found, last, "{record}");
+        }
+    }
+
     #[test]
     fn generated_titles_refresh_and_custom_names_take_priority() {
         use std::io::Write;

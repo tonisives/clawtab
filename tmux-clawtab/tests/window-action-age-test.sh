@@ -74,12 +74,12 @@ for seconds in 0 60 3600 86400 259200; do
         86400) expected='1d ago' ;;
         259200) expected='3d ago' ;;
     esac
-    [[ "$(tmux display-message -p '#{E:pane-border-format}')" == "$expected | Task #{literal}" ]]
+    [[ "$(tmux display-message -p '#{E:pane-border-format}' | sed -E 's/#\[[^]]*\]//g')" == "Task #{literal} | $expected" ]]
 done
 tmux set-option -pu @clawtab-agent-pane-last-action-at
 [[ "$(tmux display-message -p '#{E:pane-border-format}')" == 'Task #{literal}' ]]
 
-# Changing focus timestamps or selecting windows cannot reset agent action age.
+# Changing focus timestamps or selecting windows cannot reset the message age.
 tmux set-option -w @clawtab-window-visited-at "$now"
 assert_age 1123200 13d '#e88b8b'
 tmux new-window -d -t visits -n second
@@ -87,7 +87,7 @@ tmux select-window -t visits:1
 tmux select-window -t visits:0
 assert_age 1123200 13d '#e88b8b'
 
-# A window without a known action has only its existing agent status.
+# A window without a known message has only its existing agent status.
 tmux set-option -wu @clawtab-agent-last-action-at
 [[ "$(tmux display-message -p '#{E:window-status-format}')" == '0:first #[fg=green,bold]✓#[default]' ]]
 

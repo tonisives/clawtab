@@ -167,6 +167,8 @@ apply_snapshot() {
         return 1
     fi
 
+    # Ages count from the last message the user wrote. The last-action option
+    # names stay because status formats in running tmux servers refer to them.
     # Keep a non-empty first input so the portable awk FNR == NR idiom also
     # works when there are no agents in the snapshot.
     printf '__header__\tfalse\tfalse\tfalse\t0\n' >"$ACTIVITY_TSV"
@@ -174,7 +176,7 @@ apply_snapshot() {
         '.AgentActivity[]? | [.pane_id, (.working | tostring), (.asking | tostring),
           ((.alert != null and .alert != "") | tostring),
           (([ (.alert // "") | capture("(?:^|\\n)Codex session file is (?<mb>[0-9]+) MB\\b") | .mb ][0]) // "0"),
-          ((.last_action_at_ms // 0) / 1000 | floor)
+          ((.last_input_at_ms // 0) / 1000 | floor)
         ] | @tsv' \
         2>/dev/null >>"$ACTIVITY_TSV" || return 1
 

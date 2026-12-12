@@ -38,7 +38,7 @@ refresh_pane() {
     path="${path//#/##}"
     info="${info//#/##}"
 
-    # Rich helpers prefix the title with session age. Render actual activity
+    # Rich helpers prefix the title with session age. Show the last user message
     # from the same snapshot as window status, and let tmux keep the age current.
     if [[ "$info" =~ ^(just\ now|[0-9]+[mhdw]\ ago)(\ \|\ |$) ]]; then
         info="${info:${#BASH_REMATCH[0]}}"
