@@ -582,11 +582,14 @@ fn read_codex_thread_from_db(conn: &Connection, thread_id: &str) -> Option<Codex
 
 fn read_last_user_message_at(path: &std::path::Path) -> Option<i64> {
     super::common::last_user_message_at(path, |value| {
-        value.get("type").and_then(|value| value.as_str()) == Some("event_msg")
-            && value
-                .pointer("/payload/type")
-                .and_then(|value| value.as_str())
-                == Some("user_message")
+        let text = |pointer| value.pointer(pointer).and_then(|value| value.as_str());
+        text("/type") == Some("event_msg")
+            && match text("/payload/type") {
+                Some("user_message") => true,
+                // Codex 0.174 records messages as completed items.
+                Some("item_completed") => text("/payload/item/type") == Some("UserMessage"),
+                _ => false,
+            }
     })
 }
 
@@ -1185,6 +1188,13 @@ mod tests {
             super::read_last_user_message_at(&path),
             Some(first + 7200000)
         );
+        for (hour, item) in [(4, "UserMessage"), (5, "AgentMessage")] {
+            writeln!(file, "{{\"type\":\"event_msg\",\"timestamp\":\"2026-10-20T0{hour}:00:00Z\",\"payload\":{{\"type\":\"item_completed\",\"item\":{{\"type\":\"{item}\"}}}}}}").expect("append");
+            assert_eq!(
+                super::read_last_user_message_at(&path),
+                Some(first + 3 * 3600000)
+            );
+        }
         std::fs::remove_file(path).expect("cleanup");
     }
 
