@@ -45,4 +45,12 @@ tmux resize-window -x 240
 [[ "$(tmux display-message -p -t "$first" '#{E:@clawtab-pane-info}' | sed -E 's/#\[[^]]*\]//g')" == 'Title | 2h ago' ]]
 tmux resize-window -x 80
 [[ "$(tmux display-message -p -t "$first" '#{E:@clawtab-pane-info}' | sed -E 's/#\[[^]]*\]//g')" == 'Title | 2h' ]]
+# A title cached before the session started still gets its age, and a pane
+# without an agent shows only its title.
+printf '#!/bin/bash\n[ "${3:-}" = --path ] || printf "New session\\n"\n' >"$TEST_DIR/helper"
+tmux resize-window -x 240
+CLAWTAB_PANE_INFO_HELPER="$TEST_DIR/helper" bash "$SCRIPT_DIR/../scripts/pane-border-cache.sh" "$first" 120
+[[ "$(tmux display-message -p -t "$first" '#{E:@clawtab-pane-info}' | sed -E 's/#\[[^]]*\]//g')" == 'New session | 2h ago' ]]
+tmux set-option -pu -t "$first" @clawtab-agent-pane-last-action-at
+[[ "$(tmux display-message -p -t "$first" '#{E:@clawtab-pane-info}')" == 'New session' ]]
 printf 'pane activity tests passed\n'

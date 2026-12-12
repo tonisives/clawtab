@@ -97,7 +97,7 @@ grep -Fq '#{E:@clawtab-pane-info}' "$TEST_TMUX_OPTIONS"
 export TEST_HELPER_INFO='file #{literal}.rs'
 : >"$TEST_TMUX_OPTIONS"
 bash "$PLUGIN_DIR/scripts/pane-border-cache.sh" '%63' 427
-grep -Fxq 'file ##{literal}.rs' "$TEST_TMUX_OPTIONS"
+grep -Fq 'file ##{literal}.rs#{?#{@clawtab-agent-pane-last-action-at},' "$TEST_TMUX_OPTIONS"
 unset TEST_HELPER_INFO
 
 # A border already using the generated title must not get a second label.
