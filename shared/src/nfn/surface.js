@@ -587,7 +587,9 @@
     const source = record.request.source || {};
     const clean = value => typeof value === "string" ? stripAnsi(value).trim() : "";
     const group = source.group == null ? clean(source.cwd?.replace(/\/$/, "").split("/").pop()) : clean(source.group);
-    const title = [source.agent_title, source.window_name, source.pane_title, source.task, record.request.title].map(clean).find(Boolean);
+    // Agents in a split window share its name, so it cannot tell their cards apart.
+    const own = source.window_panes > 1 ? [source.task, source.pane_title] : [];
+    const title = [source.agent_title, ...own, source.window_name, source.pane_title, source.task, record.request.title].map(clean).find(Boolean);
     return { group, title };
   }
   function messageBody(record) {

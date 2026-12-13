@@ -190,6 +190,7 @@ pub struct NfnSource {
     pub group: Option<String>,
     pub agent_title: Option<String>,
     pub window_name: Option<String>,
+    pub window_panes: Option<u32>,
     pub pane_title: Option<String>,
     pub branch: Option<String>,
     pub worktree: Option<String>,

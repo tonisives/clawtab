@@ -277,6 +277,12 @@
   assert(document.querySelector(".source-group").textContent === "tskr" && document.querySelector("h1").textContent === "signup-auto-advance", "the card shows its group and prefers the tmux window title");
   const heading = document.querySelector(".heading").getBoundingClientRect(), agentTitle = document.querySelector("h1").getBoundingClientRect();
   assert(Math.abs(agentTitle.left + agentTitle.width / 2 - heading.left - heading.width / 2) < 1, "the agent title is centered in the card heading");
+  approval.request.source.window_panes = 2; window.nfn.receive(window.fixture.snapshot());
+  assert(document.querySelector("h1").textContent === "Agent title", "an agent in a split window is named by its own title");
+  approval.request.source.task = ""; window.nfn.receive(window.fixture.snapshot());
+  assert(document.querySelector("h1").textContent === "Pane title", "an untitled agent in a split window uses its pane title");
+  approval.request.source.task = "Agent title"; approval.request.source.window_panes = 1; window.nfn.receive(window.fixture.snapshot());
+  assert(document.querySelector("h1").textContent === "signup-auto-advance", "a window with one pane keeps its window title");
   approval.request.source.window_name = ""; window.nfn.receive(window.fixture.snapshot());
   assert(document.querySelector("h1").textContent === "Pane title", "a missing window title falls back to the pane title");
   approval.request.source.pane_title = ""; window.nfn.receive(window.fixture.snapshot());

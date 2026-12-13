@@ -1941,12 +1941,14 @@ fn refresh_completion_labels(record: &mut NfnRecord, current: &NfnSource) -> boo
     let source = &mut record.request.source;
     if source.group == current.group
         && source.window_name == current.window_name
+        && source.window_panes == current.window_panes
         && source.pane_title == current.pane_title
     {
         return false;
     }
     source.group = current.group.clone();
     source.window_name = current.window_name.clone();
+    source.window_panes = current.window_panes;
     source.pane_title = current.pane_title.clone();
     true
 }
@@ -2360,9 +2362,10 @@ fn resolve_source_at(
             "-p",
             "-t",
             pane,
-            "#{window_name}\n#{pane_title}",
+            "#{window_panes}\n#{window_name}\n#{pane_title}",
         ]) {
             let mut lines = labels.lines();
+            source.window_panes = lines.next().and_then(|count| count.parse().ok());
             source.window_name = lines
                 .next()
                 .filter(|s| !s.trim().is_empty())
@@ -3777,10 +3780,12 @@ mod tests {
         let mut current = original.clone();
         current.group = Some("tskr".into());
         current.window_name = Some("Add iOS idea validation".into());
+        current.window_panes = Some(3);
         current.pane_title = Some("Add idea validation to iOS and web | tskr".into());
         assert!(refresh_completion_labels(&mut record, &current));
         assert_eq!(record.request.source.group.as_deref(), Some("tskr"));
         assert_eq!(record.request.source.window_name, current.window_name);
+        assert_eq!(record.request.source.window_panes, Some(3));
         assert_eq!(record.request.source.pane_id, original.pane_id);
         assert_eq!(record.request.source.session_id, original.session_id);
         assert_eq!(record.request.source.task, original.task);
