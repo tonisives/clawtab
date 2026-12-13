@@ -2180,7 +2180,9 @@ fn live_footer_selection(captured: &str) -> Option<LiveModelSelection> {
     let footer = composer.map_or(lines.as_slice(), |index| &lines[index + 1..]);
     footer.iter().rev().find_map(|line| {
         let lower = line.to_ascii_lowercase();
-        let marker = lower.find("context").or_else(|| lower.find("vim:"));
+        let marker = lower
+            .find("context")
+            .or_else(|| codex_vim_label(line).map(|(index, _)| index));
         // A footer can omit both context usage and the Vim indicator.
         // Unmarked lines must consist of exactly the model and effort.
         let prefix = marker.map_or(line.trim(), |index| line[..index].trim());
@@ -2297,12 +2299,14 @@ async fn clear_stashed_draft(host: &HostRun, cancel: &CancellationToken) -> Resu
         }
     } else {
         // Codex's non-Vim multiline editor does not consistently handle
-        // Ctrl-U, so clear it with one atomic tmux key batch.
-        crate::terminal_backend::send_key_to_pane_repeated(
-            &host.pane_id,
-            "BSpace",
-            draft.chars().count(),
-        )?;
+        // Ctrl-U. Delete in both directions because the cursor can be anywhere.
+        for key in ["BSpace", "DC"] {
+            crate::terminal_backend::send_key_to_pane_repeated(
+                &host.pane_id,
+                key,
+                draft.chars().count(),
+            )?;
+        }
     }
     wait_for_codex_draft(&host.pane_id, "", cancel, "clear its draft").await?;
     Ok(())
@@ -2332,15 +2336,20 @@ async fn restore_stashed_draft(host: &HostRun, cancel: &CancellationToken) -> Re
         }
         crate::terminal_backend::send_key_to_pane(&host.pane_id, "p")?;
         wait_for_codex_draft(&host.pane_id, draft, cancel, "restore its draft").await?;
-        // `dG` fills Vim's register linewise. Pasting it into Codex's empty
-        // one-line buffer creates a synthetic blank line before the draft;
-        // remove only that editor-created line after the register is restored.
-        for key in ["g", "g", "d", "d"] {
-            crate::terminal_backend::send_key_to_pane(&host.pane_id, key)?;
+        // `dG` fills Vim's register linewise. Before 0.177, pasting it into an
+        // empty composer adds a blank line above the draft. Remove only that line;
+        // without it, `dd` would delete the first line of the draft.
+        if codex_composer_starts_blank(&capture_plain(&host.pane_id)?) {
+            for key in ["g", "g", "d", "d"] {
+                crate::terminal_backend::send_key_to_pane(&host.pane_id, key)?;
+            }
+            wait_for_codex_draft(&host.pane_id, draft, cancel, "normalize its restored draft")
+                .await?;
         }
-        wait_for_codex_draft(&host.pane_id, draft, cancel, "normalize its restored draft").await?;
         if original_mode == CodexVimMode::Insert {
-            crate::terminal_backend::send_key_to_pane(&host.pane_id, "a")?;
+            for key in ["G", "A"] {
+                crate::terminal_backend::send_key_to_pane(&host.pane_id, key)?;
+            }
             wait_for_codex_vim_insert(&host.pane_id, cancel).await?;
         }
     } else {
@@ -2351,13 +2360,41 @@ async fn restore_stashed_draft(host: &HostRun, cancel: &CancellationToken) -> Re
 }
 
 fn codex_vim_mode(screen: &str) -> Option<CodexVimMode> {
-    if codex_vim_insert_mode(screen) {
-        Some(CodexVimMode::Insert)
-    } else if codex_vim_normal_mode(screen) {
-        Some(CodexVimMode::Normal)
-    } else {
-        None
-    }
+    let lines: Vec<_> = screen.lines().collect();
+    let composer = lines.iter().rposition(|line| codex_composer_line(line))?;
+    // A blank row separates the draft from the footer.
+    let footer = lines[composer..]
+        .iter()
+        .position(|line| line.trim().is_empty())?;
+    lines[composer + footer..]
+        .iter()
+        .rev()
+        .find_map(|line| codex_vim_label(line).map(|(_, mode)| mode))
+}
+
+/// Find the Vim label in a footer row. Codex 0.177 shows a bare `INSERT`,
+/// `NORMAL` or `REPLACE`; earlier versions show `Vim: Insert` or `Vim: Normal`.
+fn codex_vim_label(line: &str) -> Option<(usize, CodexVimMode)> {
+    let mut start = 0;
+    line.split("  ")
+        .flat_map(|column| column.split_inclusive(['|', '·']).chain(std::iter::once("  ")))
+        .find_map(|part| {
+            let offset = start + (part.len() - part.trim_start().len());
+            start += part.len();
+            let mode = match part.trim_end_matches(['|', '·']).trim() {
+                "INSERT" | "REPLACE" | "Vim: Insert" => CodexVimMode::Insert,
+                "NORMAL" | "Vim: Normal" => CodexVimMode::Normal,
+                _ => return None,
+            };
+            Some((offset, mode))
+        })
+}
+
+fn codex_composer_starts_blank(screen: &str) -> bool {
+    screen
+        .lines()
+        .rfind(|line| codex_composer_line(line))
+        .is_some_and(|line| line.trim() == "›")
 }
 
 async fn wait_for_codex_vim_mode(
@@ -2480,11 +2517,11 @@ fn codex_busy_screen(screen: &str) -> bool {
 }
 
 fn codex_vim_normal_mode(screen: &str) -> bool {
-    screen.lines().any(|line| line.contains("Vim: Normal"))
+    codex_vim_mode(screen) == Some(CodexVimMode::Normal)
 }
 
 fn codex_vim_insert_mode(screen: &str) -> bool {
-    screen.lines().any(|line| line.contains("Vim: Insert"))
+    codex_vim_mode(screen) == Some(CodexVimMode::Insert)
 }
 
 async fn wait_for_codex_vim_normal(
@@ -2538,7 +2575,7 @@ mod tests {
 
     use super::{
         baseline_from_session, codex_active_model_dialog, codex_composer_draft,
-        codex_draft_to_stash, codex_vim_mode, live_model_selection, load_plugin,
+        codex_composer_starts_blank, codex_draft_to_stash, codex_vim_mode, live_model_selection, load_plugin,
         redact_internal_values, selected_option_matches, strip_ansi, valid_plugin_id,
         valid_version_pattern, version_matches, wait_for_codex_vim_mode, BaselineState,
         CodexVimMode, LiveModelSelection,
@@ -2736,6 +2773,31 @@ actions:
         );
     }
 
+    #[test]
+    fn vim_mode_is_read_from_every_codex_footer_format() {
+        let insert = Some(CodexVimMode::Insert);
+        let normal = Some(CodexVimMode::Normal);
+        for (footer, expected) in [
+            ("  GPT-6.3-Astra xhigh · Context 26% left\n  ← for agents · ? for shortcuts          INSERT", insert),
+            ("  GPT-6.3-Astra xhigh · Context 26% left\n                                          NORMAL", normal),
+            ("                              REPLACE | Plan mode", insert),
+            ("                              100% context left | NORMAL", normal),
+            ("  gpt-5.6-luna low · Context 96% left · Vim: Insert", insert),
+            ("Vim: Normal", normal),
+            ("  GPT-6.3-Astra xhigh · Context 26% left", None),
+        ] {
+            let screen = format!("• NORMAL output\n\n› all of the three\n\n{footer}\n");
+            assert_eq!(codex_vim_mode(&screen), expected, "{footer}");
+        }
+        assert_eq!(codex_vim_mode("  NORMAL\n\n› use  INSERT\n  NORMAL\n"), None);
+    }
+
+    #[test]
+    fn only_a_blank_line_added_by_codex_is_removed_after_restoring() {
+        assert!(codex_composer_starts_blank("› \n  all of the three\n\nVim: Normal"));
+        assert!(!codex_composer_starts_blank("› all of the three\n\n        NORMAL"));
+    }
+
     #[tokio::test]
     async fn draft_restoration_waits_for_vim_footer_after_model_confirmation() {
         for (label, expected) in [
@@ -2855,6 +2917,8 @@ actions:
         for footer in [
             "gpt-5.6-sol medium                  Vim: Insert",
             "gpt-5.6-sol medium                  Vim: Normal",
+            "gpt-5.6-sol medium                  INSERT",
+            "gpt-5.6-sol medium                  NORMAL | Plan mode",
             "gpt-5.6-sol medium",
         ] {
             let screen = format!(
