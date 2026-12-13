@@ -1,6 +1,9 @@
 use super::ProcessSnapshot;
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 pub(super) const SESSION_CACHE_MAX_ENTRIES: usize = 256;
 
@@ -175,36 +178,52 @@ fn cached_message_time(
     action: bool,
     is_message: impl Fn(&serde_json::Value) -> bool,
 ) -> Option<i64> {
-    struct Entry {
-        modified: Option<std::time::SystemTime>,
-        len: u64,
-        // Records before this offset are already reflected in `timestamp`.
-        scanned: u64,
-        timestamp: Option<i64>,
-    }
-    type Key = (std::path::PathBuf, bool);
-    static CACHE: std::sync::OnceLock<parking_lot::Mutex<HashMap<Key, Entry>>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()));
+    static CACHE: OnceLock<LatestJsonlCache<(PathBuf, bool), i64>> = OnceLock::new();
+    read_latest_jsonl_cached(
+        CACHE.get_or_init(Default::default),
+        (path.to_path_buf(), action),
+        path,
+        |value| {
+            if !is_message(value) {
+                return None;
+            }
+            chrono::DateTime::parse_from_rfc3339(value.get("timestamp")?.as_str()?)
+                .ok()
+                .map(|time| time.timestamp_millis())
+        },
+    )
+}
+
+pub(super) type LatestJsonlCache<K, T> = Mutex<HashMap<K, LatestJsonl<T>>>;
+
+pub(super) struct LatestJsonl<T> {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    // Records before this offset are already reflected in `latest`.
+    scanned: u64,
+    latest: Option<T>,
+}
+
+/// Like `read_latest_jsonl`, reading only the records added since the last call.
+/// The latest match can be over 100 MB from the end of an active session.
+pub(super) fn read_latest_jsonl_cached<K: Clone + Eq + Hash, T: Clone>(
+    cache: &LatestJsonlCache<K, T>,
+    key: K,
+    path: &std::path::Path,
+    extract: impl Fn(&serde_json::Value) -> Option<T>,
+) -> Option<T> {
     let metadata = std::fs::metadata(path).ok()?;
     let modified = metadata.modified().ok();
     let len = metadata.len();
-    let key = (path.to_path_buf(), action);
     // Sessions only grow, so an active one needs just its new records read.
     let (floor, previous) = match cache.lock().get(&key) {
-        Some(entry) if entry.modified == modified && entry.len == len => return entry.timestamp,
-        Some(entry) if entry.len < len => (entry.scanned, entry.timestamp),
+        Some(entry) if entry.modified == modified && entry.len == len => {
+            return entry.latest.clone()
+        }
+        Some(entry) if entry.len < len => (entry.scanned, entry.latest.clone()),
         _ => (0, None),
     };
-    let timestamp = read_latest_jsonl_after(path, floor, |value| {
-        if !is_message(value) {
-            return None;
-        }
-        chrono::DateTime::parse_from_rfc3339(value.get("timestamp")?.as_str()?)
-            .ok()
-            .map(|time| time.timestamp_millis())
-    })
-    .or(previous);
+    let latest = read_latest_jsonl_after(path, floor, extract).or(previous);
     // Read an unfinished last record again once it is complete.
     let scanned = if ends_with_newline(path, len) {
         len
@@ -214,15 +233,15 @@ fn cached_message_time(
     insert_bounded(
         &mut cache.lock(),
         key,
-        Entry {
+        LatestJsonl {
             modified,
             len,
             scanned,
-            timestamp,
+            latest: latest.clone(),
         },
         SESSION_CACHE_MAX_ENTRIES,
     );
-    timestamp
+    latest
 }
 
 fn ends_with_newline(path: &std::path::Path, len: u64) -> bool {

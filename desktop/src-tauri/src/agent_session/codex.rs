@@ -1,6 +1,7 @@
 use super::common::{
     find_child_process, format_local_timestamp, insert_bounded, normalize_optional_owned,
-    normalize_optional_str, normalize_unix_timestamp_secs, SESSION_CACHE_MAX_ENTRIES,
+    normalize_optional_str, normalize_unix_timestamp_secs, read_latest_jsonl_cached,
+    LatestJsonlCache, SESSION_CACHE_MAX_ENTRIES,
 };
 use super::{ProcessSnapshot, SessionActivity, SessionInfo};
 use parking_lot::Mutex;
@@ -869,7 +870,10 @@ fn read_codex_rollout(path: &PathBuf, include_messages: bool) -> CachedRollout {
 }
 
 fn read_codex_rollout_selection(path: &PathBuf) -> (Option<String>, Option<String>) {
-    super::common::read_latest_jsonl(path, |value| {
+    type Selection = (Option<String>, Option<String>);
+    static CACHE: OnceLock<LatestJsonlCache<PathBuf, Selection>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    read_latest_jsonl_cached(cache, path.clone(), path, |value| {
         if value.get("type")?.as_str()? != "turn_context" {
             return None;
         }
@@ -1367,6 +1371,29 @@ mod tests {
             super::read_codex_rollout_selection(&path),
             (Some("gpt-6-astra".into()), Some("high".into()))
         );
+    }
+
+    #[test]
+    fn model_lookup_reads_only_new_records_and_follows_changes() {
+        use std::io::{Seek, SeekFrom, Write};
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("rollout.jsonl");
+        let context = |model: &str| {
+            format!("{{\"type\":\"turn_context\",\"payload\":{{\"model\":\"{model}\",\"effort\":\"high\"}}}}\n")
+        };
+        let selected = |model: &str| (Some(model.to_string()), Some("high".to_string()));
+        fs::write(&path, context("model-a")).expect("rollout");
+        assert_eq!(super::read_codex_rollout_selection(&path), selected("model-a"));
+
+        // Overwrite the scanned record: a full rescan would no longer find it.
+        let mut file = fs::OpenOptions::new().write(true).open(&path).expect("open");
+        file.write_all(b"#").expect("overwrite");
+        file.seek(SeekFrom::End(0)).expect("seek");
+        file.write_all(b"{\"type\":\"event_msg\"}\n").expect("append");
+        assert_eq!(super::read_codex_rollout_selection(&path), selected("model-a"));
+
+        file.write_all(context("model-b").as_bytes()).expect("append");
+        assert_eq!(super::read_codex_rollout_selection(&path), selected("model-b"));
     }
 
     #[test]
