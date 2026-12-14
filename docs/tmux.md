@@ -59,7 +59,7 @@ Floating panes need tmux 3.7 or newer. Older versions fall back to the popup.
 | orange `!` | Alert (rate limit, quota, auth, connection, overload) |
 | green `✓` | Idle |
 
-Window tabs also show how long ago the agent last did something: `jn` under a minute, then `13m`, `2h`, or `3d`. The age is green under an hour, amber under a day, and red after that. Only agent events and new output reset it. Focus changes, spinner repaints, and layout changes don't.
+Window tabs show how long ago you last wrote to the agent: `jn` under a minute, then `13m`, `2h`, or `3d`. The age is green under an hour, amber under a day, and red after that. Claude Code and Codex session records supply the message time. Agent output, focus changes, spinner repaints, and layout changes do not reset it. Claude messages queued while it is working count as user input; scheduled prompts and agent updates are filtered out.
 
 Each pane shows its title, age, and state icon in the top border. Narrow panes shorten `2h ago` to `2h`. The labels come from the daemon's cached snapshot, so panes in one window can show different states without a CLI call on every redraw.
 

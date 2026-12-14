@@ -1,3 +1,22 @@
+# ClawTab 0.7.4
+
+## Message cards and silence keys
+
+- Message cards from split tmux windows use the agent's own title so you can tell which agent sent them.
+- In message-bar actions, press **1** for one hour, **5** for 15 minutes, or **3** for the rest of today. This changes the shortcuts described in the 0.7.3 update.
+
+## tmux activity and Codex drafts
+
+- Pane and window ages now count from the last message you wrote, including messages queued while Claude is working and user messages stored by current Codex versions. Agent output does not reset that age. Claude scheduled prompts and agent updates are filtered out.
+- Show the message age on newly started sessions as well as existing sessions.
+- Run the question-priority pane hook in the background and preserve a pane you select after the hook starts.
+- Recognize Codex 0.177's Vim footer labels when changing models. Preserve the first line of restored drafts and clear non-Vim drafts from either cursor position.
+- Read new Codex session records incrementally when checking message times and model selections.
+
+Existing jobs need no migration. Update the tmux plugin to use its new age labels and background hook. Web Remote and native mobile distribution follow their own pipelines.
+
+[Message guide](https://clawtab.cc/docs#messages) · [Full source comparison](https://github.com/tonisives/clawtab/compare/v0.7.3...v0.7.4)
+
 # ClawTab 0.7.2
 
 ClawTab 0.7.2 covers all host and desktop changes since 0.7.1.
