@@ -86,3 +86,73 @@ test("older shells report control failures before forwarding any input", async (
   await assert.rejects(capturedShellCommand("machine-a::%12")({ op: "shell_input", text: "\x03" }), /Machine is offline/);
   assert.deepEqual(requests.map(request => request.type), ["take_control"]);
 });
+
+function choices(host) {
+  const question = { pane_id: "machine-b::%12", question_id: "machine-b::first",
+    options: [{ number: "1", label: "Yes" }, { number: "3", label: "No" }] };
+  const errors = [], answers = [], ordinary = [];
+  const state = { questions: [question], answerQuestion: id => answers.push(id) };
+  const platform = { OS: "web" };
+  const modules = {
+    react: { useMemo: fn => fn() },
+    "react-native": { Platform: platform },
+    "../store/notifications": { useNotificationStore: { getState: () => state } },
+    "../lib/capturedShell": load(host),
+    "../lib/platform": { alertError: (...args) => errors.push(args) },
+  };
+  const hooks = {};
+  const source = fs.readFileSync(require.resolve("../remote/src/hooks/useQuestionTransport.ts"), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+    { exports: hooks, require: name => modules[name], Error });
+  const base = { sendInput: async (...args) => ordinary.push(args) };
+  return { question, platform, state, answers, errors, ordinary,
+    send: hooks.claudeChoiceSender(question, "claude"),
+    transport: (provider = "claude") => hooks.useQuestionTransport(base, question, provider) };
+}
+
+test("web Claude choices send the exact key to the owning pane from standalone and split details", async () => {
+  for (const digit of ["1", "3"]) {
+    const calls = [];
+    const app = choices(async (machine, request) => { calls.push([machine, request.command]); return { sent: true }; });
+    if (digit === "1") await app.send(digit);
+    else await app.transport().sendInput("machine-b::build", digit);
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["machine-b", { op: "pane_input", pane_id: "%12", text: digit }]]);
+    assert.deepEqual(app.answers, [app.question.question_id]);
+    assert.deepEqual(app.ordinary, []);
+  }
+});
+
+test("approvals wait for confirmation, ignore repeat taps and leave failed choices available", async () => {
+  let pending, calls = 0;
+  const app = choices(() => { calls++; return new Promise((resolve, reject) => { pending = { resolve, reject }; }); });
+  const first = app.send("1");
+  await app.send("3");
+  assert.equal(calls, 1);
+  assert.deepEqual(app.answers, []);
+  pending.reject(new Error("Offline"));
+  await first;
+  assert.equal(app.errors[0][1], "Offline");
+  assert.deepEqual(app.answers, []);
+  const retry = app.send("3");
+  pending.resolve({ sent: true });
+  await retry;
+  assert.deepEqual(app.answers, [app.question.question_id]);
+  app.state.questions = [{ ...app.question, question_id: "machine-b::next" }];
+  await app.send("1");
+  assert.equal(calls, 2);
+});
+
+test("other providers, native, commands and free text keep their original input handling", async () => {
+  const app = choices(() => assert.fail("unexpected literal key"));
+  await app.transport("codex").sendInput("build", "1");
+  await app.transport().sendInput("build", "3", "an explanation");
+  await app.transport().sendInput("build", "continue");
+  app.platform.OS = "ios";
+  await app.transport().sendInput("build", "3");
+  app.platform.OS = "web";
+  app.question.input_mode = "command";
+  await app.transport().sendInput("build", "1");
+  assert.equal(app.ordinary.length, 5);
+  assert.deepEqual(app.errors, []);
+  assert.deepEqual(app.answers, []);
+});

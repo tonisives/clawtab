@@ -93,10 +93,12 @@ export function MessageSurface(props: MessageSurfaceProps) {
     style={{ display: "block", width: "100%", height: "100%", flex: 1, minHeight: 0, border: 0, background: "#161616", colorScheme: "dark", visibility: documentReady ? "visible" : "hidden" }}
     onLoad={() => { ready.current = true; selected.current = null; synchronize(); setDocumentReady(true); }} />;
   if (!props.snapshot.shell_only) return iframe;
-  const changeMenu = (open: boolean) => {
+  const changeMenu = (open: boolean, reason?: "paste") => {
     menuOpenRef.current = open;
     setMenuOpen(open);
-    if (!open && !keyboardVisible) {
+    // Safari can hide the keyboard while asking for clipboard access. The
+    // shell_input action refocuses the field, so let it finish without a blur.
+    if (!open && !keyboardVisible && reason !== "paste") {
       setReply(false);
       send({ type: "mobile_action", action: "reply_close" });
     }
@@ -107,7 +109,8 @@ export function MessageSurface(props: MessageSurfaceProps) {
     {((reply && keyboardVisible) || menuOpen) && !desktopKeyboard && !writeOpen && props.active !== false ? <div
       style={{ flexShrink: 0 }}
       // Keep taps on terminal actions from moving focus out of the iframe input.
-      onPointerDown={event => event.preventDefault()}>
+      onPointerDown={event => event.preventDefault()}
+      onMouseDown={event => event.preventDefault()}>
       <TerminalKeyboardToolbar bottom={0} inline dismissIcon="close"
       onDismiss={() => { setReply(false); menuOpenRef.current = false; setMenuOpen(false); send({ type: "mobile_action", action: "reply_close" }); }} onSend={input}
       onWrite={() => { menuOpenRef.current = false; setMenuOpen(false); setWriteOpen(true); }} menuOpen={menuOpen} onMenuOpenChange={changeMenu} />

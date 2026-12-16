@@ -8,16 +8,23 @@ const ts = require("typescript");
 const elements = node => Array.isArray(node) ? node.flatMap(elements)
   : node && typeof node === "object" ? [node, ...elements(node.props?.children)] : [];
 
-function fixture(file, pathname, platform = "web") {
+function fixture(file, pathname, platform = "web", storage = new Map()) {
+  const sessionStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
+  const routes = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/lib/notificationRoutes.ts"), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { exports: routes, sessionStorage });
   const destinations = [];
   const jsx = (type, props) => ({ type, props });
   const dependencies = {
     react: { useMemo: fn => fn() },
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "react-native": { Platform: { OS: platform }, Pressable: "Pressable", Text: "Text", View: "View", StyleSheet: { create: value => value } },
-    "expo-router": { usePathname: () => pathname, useRouter: () => ({ dismissTo: target => destinations.push(target) }), Stack: Object.assign("Stack", { Screen: "Screen" }) },
+    "expo-router": { usePathname: () => pathname, useRouter: () => ({ push: target => destinations.push(target), dismissTo: target => destinations.push(target) }), Stack: Object.assign("Stack", { Screen: "Screen" }) },
     "@clawtab/shared": { colors: {} },
     "../../src/theme/colors": { colors: {} },
+    "../../src/store/auth": { useAuthStore: { getState: () => ({ userId: "one" }) } },
+    "../../src/lib/notificationRoutes": routes,
+    "./NotificationsMenuButton": { NotificationsMenuButton: "NotificationsMenuButton" },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
   };
   const source = fs.readFileSync(path.join(__dirname, "..", file), "utf8");
@@ -27,7 +34,7 @@ function fixture(file, pathname, platform = "web") {
     assert.ok(name in dependencies, `Unexpected dependency: ${name}`);
     return dependencies[name];
   } });
-  return { exports, destinations };
+  return { exports, destinations, routes };
 }
 
 for (const platform of ["web", "ios"]) {
@@ -42,6 +49,23 @@ for (const platform of ["web", "ios"]) {
   });
 }
 
+test("web notification X restores the previous job or process after reloading the inbox", () => {
+  const storage = new Map();
+  for (const path of ["/job/mac-a::build", "/process/mac-b::_pct_12"]) {
+    const { routes } = fixture("app/notifications/_layout.tsx", path, "web", storage);
+    routes.rememberAgentPath("one", path);
+    assert.equal(routes.previousAgentPath("two"), "/(tabs)");
+    for (const name of ["index", "message/[id]"]) {
+      const app = fixture("app/notifications/_layout.tsx", "/notifications", "web", storage);
+      const screen = elements(app.exports.default()).find(node => node.props?.name === name);
+      screen.props.options.headerRight().props.onPress();
+      assert.deepEqual(app.destinations, [path]);
+    }
+    routes.rememberAgentPath("one", "/");
+    assert.equal(routes.previousAgentPath("one"), "/(tabs)");
+  }
+});
+
 test("agent details reached directly always expose the main jobs and tabs link", () => {
   const app = fixture("src/components/WorkspaceBreadcrumbs.tsx", "/process/123");
   const nodes = elements(app.exports.WorkspaceBreadcrumbs({ title: "Agent details" }));
@@ -51,8 +75,11 @@ test("agent details reached directly always expose the main jobs and tabs link",
   assert.equal(links[0].props.accessibilityLabel, "Show jobs and tabs");
   assert.ok(nodes.some(node => node.type === "Ionicons" && node.props.name === "menu-outline"));
   assert.equal(nodes.some(node => node.type === "Text" && node.props.children === "Jobs & tabs"), false);
+  const badge = nodes.find(node => node.type === "NotificationsMenuButton");
+  assert.ok(badge.props.hideWhenEmpty);
+  badge.props.onOpen();
   links[0].props.onPress();
-  assert.deepEqual(app.destinations, ["/(tabs)"]);
+  assert.deepEqual(app.destinations, ["/notifications", "/(tabs)"]);
 });
 
 test("notification agent breadcrumbs can open the inbox or main view without history", () => {

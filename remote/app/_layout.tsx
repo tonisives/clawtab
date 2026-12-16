@@ -142,7 +142,7 @@ function WebSocketProvider({ children, userId }: { children: React.ReactNode; us
 
   useWebSocket();
   useNotifications();
-  return <>{children}<MessageArrival /></>;
+  return <>{children}<MessageArrival userId={userId} /></>;
 }
 
 export default function RootLayout() {

@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import { usePathname, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "@clawtab/shared";
+import { NotificationsMenuButton } from "./NotificationsMenuButton";
 
 type Props = {
   title: string;
@@ -32,6 +33,7 @@ export function WorkspaceBreadcrumbs({ title, actions, notifications, onMain, on
       </>}
       <Text style={styles.separator}>/</Text>
       <Text numberOfLines={1} style={styles.current}>{title}</Text>
+      {!fromNotifications && !onMain && <NotificationsMenuButton countOnly hideWhenEmpty onOpen={() => router.push("/notifications")} />}
       {actions}
     </View>
   );

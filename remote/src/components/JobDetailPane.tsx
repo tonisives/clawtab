@@ -1,3 +1,4 @@
+import { useQuestionTransport } from "../hooks/useQuestionTransport";
 import { useModelCatalog } from "@clawtab/shared";
 import { ShellSurface } from "./ShellSurface";
 import { toggleAutoYes } from "../lib/autoYes"
@@ -73,6 +74,7 @@ export function JobDetailPane({ jobName, onClose, embedded = false }: JobDetailP
   const autoYesPaneIds = useNotificationStore((s) => s.autoYesPaneIds)
   const answerQuestion = useNotificationStore((s) => s.answerQuestion)
   const jobQuestion = questions.find((q) => q.matched_job === slug)
+  const transport = useQuestionTransport(wsTransport, jobQuestion, activeProcess?.provider ?? job?.agent_provider ?? job?.job_type)
   const autoYesPaneId = jobQuestion?.pane_id ?? statusPaneId
   const autoYesActive = !!autoYesPaneId && autoYesPaneIds.has(autoYesPaneId)
   const canToggleAutoYes = !!autoYesPaneId
@@ -160,7 +162,7 @@ export function JobDetailPane({ jobName, onClose, embedded = false }: JobDetailP
         </TouchableOpacity>}
       </View> : null}
       <JobDetailView
-        transport={wsTransport}
+        transport={transport}
         job={job}
         status={status}
         logs={logs}

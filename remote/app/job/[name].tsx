@@ -1,3 +1,4 @@
+import { useQuestionTransport } from "../../src/hooks/useQuestionTransport";
 import { WorkspaceBreadcrumbs } from "../../src/components/WorkspaceBreadcrumbs";
 import { useModelCatalog } from "@clawtab/shared";
 import { ShellSurface } from "../../src/components/ShellSurface";
@@ -81,6 +82,7 @@ export default function JobDetailScreen() {
   const autoYesPaneIds = useNotificationStore((s) => s.autoYesPaneIds);
   const answerQuestion = useNotificationStore((s) => s.answerQuestion);
   const jobQuestion = questions.find((q) => q.matched_job === slug);
+  const transport = useQuestionTransport(wsTransport, jobQuestion, activeProcess?.provider ?? job?.agent_provider ?? job?.job_type);
   const autoYesPaneId = jobQuestion?.pane_id ?? statusPaneId;
   const autoYesActive = !!autoYesPaneId && autoYesPaneIds.has(autoYesPaneId);
 
@@ -192,7 +194,7 @@ export default function JobDetailScreen() {
 
       <ContentContainer wide fill>
         <JobDetailView
-          transport={wsTransport}
+          transport={transport}
           job={job}
           status={status}
           logs={logs}

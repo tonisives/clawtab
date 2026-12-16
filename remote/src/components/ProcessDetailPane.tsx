@@ -1,3 +1,4 @@
+import { useQuestionTransport } from "../hooks/useQuestionTransport";
 import { ShellSurface } from "./ShellSurface";
 import { toggleAutoYes } from "../lib/autoYes"
 import { useCallback, useEffect, useRef, useState, useMemo } from "react"
@@ -188,8 +189,9 @@ export function ProcessDetailPane({ paneId, onClose, embedded = false }: Process
     onClose()
   }, [paneId, onClose])
 
-  const transport = useMemo(() => createProcessTransport(paneId, handleStopped), [paneId, handleStopped])
+  const processTransport = useMemo(() => createProcessTransport(paneId, handleStopped), [paneId, handleStopped])
 
+  const transport = useQuestionTransport(processTransport, paneQuestion, activeProcess?.provider)
   const [stopping, setStopping] = useState(false)
   let [stopError, setStopError] = useState<string | null>(null)
   let doStop = useCallback(async () => {

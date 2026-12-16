@@ -7,10 +7,12 @@ let cacheKey: string | null = null
 let revision = 0
 export const useMessageStore = create<{
   records: MessageRecord[]
+  splitViewBlocksArrival: boolean
   setRecords: (records: MessageRecord[]) => void
   updateRecord: (record: MessageRecord) => void
 }>((set, get) => ({
   records: [],
+  splitViewBlocksArrival: false,
   setRecords: records => {
     const previous = get().records
     for (const record of previous) {

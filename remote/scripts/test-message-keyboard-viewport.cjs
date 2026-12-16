@@ -37,6 +37,18 @@ test('Safari Done hides actions without needing input blur', () => {
   app.stop();
 });
 
+test('a clipboard resize is observed before the menu can close in the same frame', () => {
+  const app = fixture();
+  app.resize(450);
+  app.viewport.height = 800;
+  app.viewport.dispatchEvent(new Event('resize'));
+  assert.equal(app.changes.at(-1).dismissed, true);
+  assert.equal(app.element.style.maxHeight, '390px');
+  app.flush();
+  assert.equal(app.element.style.maxHeight, '');
+  app.stop();
+});
+
 test('keyboard geometry includes viewport scrolling and the entire toolbar host', () => {
   const app = fixture();
   app.resize(450, 25);
@@ -69,11 +81,12 @@ test('unmount cancels updates, removes listeners and restores layout', () => {
   app.resize(450);
   app.viewport.height = 800;
   app.viewport.dispatchEvent(new Event('resize'));
+  const beforeUnmount = app.changes.slice();
   app.stop();
   app.flush();
   app.resize(400);
   assert.equal(app.element.style.maxHeight, '');
-  assert.equal(app.changes.length, 1);
+  assert.deepEqual(app.changes, beforeUnmount);
 });
 
 function surfaceFixture() {
@@ -175,4 +188,20 @@ test('the iframe stays hidden until its document loads, avoiding a blank white f
   app.iframe().props.onLoad();
   app.render();
   assert.equal(app.iframe().props.style.visibility, 'visible');
+});
+
+test('Paste keeps the shell ready while the clipboard prompt hides the keyboard', () => {
+  const app = surfaceFixture();
+  app.reply();
+  app.keyboard(true, false);
+  app.toolbar().props.onMenuOpenChange(true);
+  app.keyboard(false, true);
+  const toolbar = app.toolbar();
+  toolbar.props.onSend('pasted text');
+  toolbar.props.onMenuOpenChange(false, 'paste');
+  assert.deepEqual(app.sent.map(value => [value.action, value.text]), [['shell_input', 'pasted text']]);
+  app.keyboard(true, false);
+  assert.equal(app.toolbar().props.menuOpen, false);
+  app.keyboard(false, true);
+  assert.equal(app.sent.at(-1).action, 'reply_close');
 });

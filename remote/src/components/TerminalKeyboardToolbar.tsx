@@ -16,11 +16,11 @@ type Props = {
   onWrite: () => void;
   onSelect?: () => void;
   menuOpen: boolean;
-  onMenuOpenChange: (open: boolean) => void;
+  onMenuOpenChange: (open: boolean, reason?: "paste") => void;
 };
 
 export function TerminalKeyboardToolbar({ bottom, inline = false, dismissIcon = "chevron-down", onDismiss, onSend, onWrite, onSelect, menuOpen, onMenuOpenChange }: Props) {
-  const closeMenu = useCallback(() => onMenuOpenChange(false), [onMenuOpenChange]);
+  const finishPaste = useCallback(() => onMenuOpenChange(false, "paste"), [onMenuOpenChange]);
   return (
     <View style={[styles.toolbar, inline ? styles.inlineToolbar : { bottom }]}>
       <TouchableOpacity style={styles.button} onPress={onDismiss} accessibilityLabel="Dismiss keyboard">
@@ -40,7 +40,7 @@ export function TerminalKeyboardToolbar({ bottom, inline = false, dismissIcon = 
         </TouchableOpacity>
         {menuOpen ? (
           <View style={styles.popover}>
-            <TerminalPasteButton onPaste={onSend} onDone={closeMenu} />
+            <TerminalPasteButton onPaste={onSend} onDone={finishPaste} />
             {onSelect ? <TouchableOpacity style={styles.writeButton} onPress={onSelect}><Text style={styles.writeText}>Select text</Text></TouchableOpacity> : null}
             <TouchableOpacity style={styles.writeButton} onPress={onWrite}><Text style={styles.writeText}>Write</Text></TouchableOpacity>
           </View>

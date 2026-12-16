@@ -136,6 +136,8 @@ test("arrival tracking initializes hosts independently and ignores replayed hist
 
 test("new arrivals open the shared message modal and leave an open conversation in place", () => {
   const states = [], effects = [], opened = [];
+  const platform = { OS: "web" };
+  const split = { splitViewBlocksArrival: false };
   let cursor = 0, records = [], snapshots = {}, pathname = "/";
   const exports = {};
   const dependencies = {
@@ -149,7 +151,9 @@ test("new arrivals open the shared message modal and leave an open conversation 
     },
     "@clawtab/shared": { useMachines: () => ({ snapshots }) },
     "expo-router": { useGlobalSearchParams: () => ({}), usePathname: () => pathname, useRouter: () => ({ push: route => opened.push(route) }) },
-    "../store/messages": { useMessageStore: select => select({ records }) },
+    "react-native": { Platform: platform },
+    "../lib/notificationRoutes": { ...load("notificationRoutes"), rememberAgentPath() {} },
+    "../store/messages": { useMessageStore: Object.assign(select => select({ records }), { getState: () => split }) },
     "../lib/messagePresentation": presentation,
     "../lib/messageRoutes": routes,
   };
@@ -161,12 +165,12 @@ test("new arrivals open the shared message modal and leave an open conversation 
   } });
   const render = () => {
     cursor = 0; effects.length = 0;
-    assert.equal(exports.MessageArrival(), null, "there is no second message surface");
+    assert.equal(exports.MessageArrival({ userId: "account" }), null, "there is no second message surface");
     for (const effect of effects) effect();
   };
   render();
   const old = record("mac-a", "old");
-  records = [old]; snapshots = { "mac-a": { messages_changed: { records } } };
+  records = [old]; snapshots = { "mac-a": { messages_changed: { records } }, "mac-b": { messages_changed: { records: [] } } };
   render(); assert.equal(opened.length, 0);
   const first = record("mac-a", "first"); records = [old, first];
   render(); assert.deepEqual(opened, ["/notifications/message/first?machine=mac-a"]);
@@ -175,6 +179,25 @@ test("new arrivals open the shared message modal and leave an open conversation 
   render(); assert.equal(opened.length, 1);
   pathname = "/";
   render(); assert.equal(opened.length, 1, "closing does not reopen arrivals already seen in the modal");
+
+  for (const path of ["/process/mac-a::_pct_1", "/job/mac-b::example", "/"]) {
+    pathname = path;
+    split.splitViewBlocksArrival = path === "/";
+    records.push(record("mac-b", "quiet-" + path));
+    render();
+    assert.equal(opened.length, 1, "web agent stays visible");
+  }
+  split.splitViewBlocksArrival = false;
+  render();
+  assert.equal(opened.length, 1, "going back to the list does not replay suppressed arrivals");
+  records.push(record("mac-a", "list"));
+  render();
+  assert.equal(opened.at(-1), "/notifications/message/list?machine=mac-a");
+  platform.OS = "ios";
+  pathname = "/process/mac-a::_pct_1";
+  records.push(record("mac-b", "native"));
+  render();
+  assert.equal(opened.at(-1), "/notifications/message/native?machine=mac-b");
 });
 
 function harness(records = [record("mac-a"), record("mac-b")]) {
@@ -472,6 +495,7 @@ for (const variant of ["MessageSurface.web.tsx", "MessageSurface.tsx"]) {
       "../hooks/useMessageKeyboard": { useMessageKeyboard: () => ({ host: { current: null }, overlap: keyboardOverlap, safeAreaInsets: { bottom: 34 }, horizontalInsets: { left: 0, right: 0 }, onLayout() {} }) },
       "../lib/messageSurfaceDocument.generated": { default: "<html><body></body></html>" },
       "../lib/messageSurfaceBootstrap": load("messageSurfaceBootstrap"),
+      "../lib/messageKeyboardViewport": load("messageKeyboardViewport"),
       "./NotificationChrome": { initialNotificationChrome: { screen: "list", reply: false }, NotificationChrome: "NotificationChrome" },
       "./TerminalKeyboardToolbar": { TERMINAL_KEYBOARD_TOOLBAR_HEIGHT: 48, TerminalKeyboardToolbar: "TerminalKeyboardToolbar" },
       "./TerminalWriteDialog": { TerminalWriteDialog: "TerminalWriteDialog" },

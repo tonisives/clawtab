@@ -10,21 +10,21 @@ export function observeMessageKeyboard(
   let pending = 0;
   let visible = false;
   const resize = () => {
+    // Record the transition while the menu that triggered it is still open.
+    // A clipboard read can finish before the next animation frame.
+    if (Math.abs(viewport.scale - 1) > 0.05) return;
+    const next = browser.innerHeight - viewport.height > 100;
+    if (next !== visible) {
+      const dismissed = visible && !next;
+      visible = next;
+      onChange(visible, dismissed);
+    }
     browser.cancelAnimationFrame(pending);
     pending = browser.requestAnimationFrame(() => {
-      // Pinch zoom also shrinks the visual viewport; it is not a keyboard.
-      if (Math.abs(viewport.scale - 1) > 0.05) return;
-      const next = browser.innerHeight - viewport.height > 100;
       const element = target();
-      // Constrain the entire shell, including its action bar, to the area
-      // above Safari's keyboard and form controls.
-      if (element) element.style.maxHeight = next
+      // Keep the shell and toolbar above Safari's keyboard and form controls.
+      if (element) element.style.maxHeight = visible
         ? `${Math.max(0, viewport.offsetTop + viewport.height - element.getBoundingClientRect().top)}px` : "";
-      if (next !== visible) {
-        const dismissed = visible && !next;
-        visible = next;
-        onChange(visible, dismissed);
-      }
     });
   };
   resize();

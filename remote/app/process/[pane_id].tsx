@@ -1,3 +1,4 @@
+import { claudeChoiceSender } from "../../src/hooks/useQuestionTransport";
 import { WorkspaceBreadcrumbs } from "../../src/components/WorkspaceBreadcrumbs";
 import { ShellSurface } from "../../src/components/ShellSurface";
 import { toggleAutoYes } from "../../src/lib/autoYes"
@@ -274,7 +275,7 @@ let ProcessDetailContent = ({ pane_id, preserveTerminal, fromSplit, landscapeHan
       {(isAlive || paneQuestion) && (
         <OptionButtons
           options={options}
-          onSend={handleSend}
+          onSend={claudeChoiceSender(paneQuestion, activeProcess?.provider ?? headerKind) ?? handleSend}
           bottomInset={insets.bottom}
         />
       )}

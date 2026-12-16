@@ -11,7 +11,8 @@ import { DemoJobList } from "../../../src/components/DemoJobList"
 import { machineOnboardingChrome, machineOnboardingContent, machineManagementContent } from "../../../src/components/MachineSetup";
 import { useMachines, useHiddenGroups, machineHostRequest, machineRequest, machineState, scopedMessage, matchesSavedGroup, savedGroupKey, newOperationId, saveAccountPreferences } from "@clawtab/shared";
 import { machineApi } from "../../../src/api/client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useMessageStore } from "../../../src/store/messages"
 import {
   View,
   Text,
@@ -852,6 +853,14 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
   let needsWorkspace = machines.connected && !!machines.connectionId && machines.machines.length === 0 && !hostOnline
   const webSplit = Platform.OS === "web" && isSplitView
   const activeContent = focusedPaneContent(split.tree, split.focusedLeafId) ?? currentContent
+  // Split panes change without an Expo route change.
+  const blockArrival = webSplit && screenFocused && (sidebarSection === "notifications"
+    || (sidebarSection === "jobs" && !!activeContent && activeContent.kind !== "agent"))
+  useLayoutEffect(() => {
+    if (!blockArrival) return
+    useMessageStore.setState({ splitViewBlocksArrival: true })
+    return () => useMessageStore.setState({ splitViewBlocksArrival: false })
+  }, [blockArrival])
   const navigationEntry: SplitNavigationEntry = {
     section: sidebarSection, selectedJob, selectedProcess, content: activeContent,
     demoSelection, settingsState, notificationDetail,

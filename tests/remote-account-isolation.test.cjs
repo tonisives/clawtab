@@ -55,7 +55,7 @@ function harness() {
   const { useWebSocket } = load('remote/src/hooks/useWebSocket.ts', {
     react: { useEffect: effect => { cleanup = effect(); }, useCallback: callback => callback },
     'react-native': { Platform: { OS: 'ios' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
-    '@clawtab/shared': { ...shared, sendResource() {}, subscribeMachines: () => () => {}, onMachineEvent: () => () => {},
+    '@clawtab/shared': { ...shared, useModelCatalog: () => null, sendResource() {}, subscribeMachines: () => () => {}, onMachineEvent: () => () => {},
       connectMachines: getUrl => { connectUrl = getUrl; return () => { stopped = true; state.connected = false; state.machines = []; }; } },
     '../api/client': { getWsUrl: () => wsUrl, isInvalidRefreshError: error => error.status === 401,
       registerMachinePushToken: async (...args) => registrations.push(args) },

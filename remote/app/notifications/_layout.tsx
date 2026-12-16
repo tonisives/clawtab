@@ -3,6 +3,8 @@ import { Platform, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Stack, useRouter } from "expo-router";
 
+import { previousAgentPath } from "../../src/lib/notificationRoutes";
+import { useAuthStore } from "../../src/store/auth";
 import { colors } from "../../src/theme/colors";
 
 export default function NotificationsLayout() {
@@ -25,7 +27,7 @@ export default function NotificationsLayout() {
         accessibilityRole="button"
         accessibilityLabel="Close notifications"
         hitSlop={12}
-        onPress={() => router.dismissTo("/(tabs)")}
+        onPress={() => router.dismissTo(Platform.OS === "web" ? previousAgentPath(useAuthStore.getState().userId) : "/(tabs)")}
         style={styles.closeButton}
       >
         <Ionicons name="close" size={22} color={colors.text} />
