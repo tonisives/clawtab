@@ -141,7 +141,7 @@ function WebSocketProvider({ children, userId }: { children: React.ReactNode; us
   }, [userId]);
 
   useWebSocket();
-  useNotifications();
+  useNotifications(userId);
   return <>{children}<MessageArrival /></>;
 }
 
