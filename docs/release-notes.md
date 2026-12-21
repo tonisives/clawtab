@@ -1,3 +1,15 @@
+# ClawTab 0.7.5
+
+## One alert per Claude Bash approval
+
+ClawTab could send a fresh alert every second while Claude waited for permission to run a command. This happened when the Bash prompt included an agent name, keyboard hints or an unsandboxed label.
+
+The host now keeps the same request open when the timer ticks or the command wraps after a resize. A change to the command still asks for a new approval.
+
+Update the host on the machine running Claude. Your notification settings can stay as they are.
+
+[Message guide](https://clawtab.cc/docs#messages) · [Full source comparison](https://github.com/tonisives/clawtab/compare/v0.7.4...v0.7.5)
+
 # ClawTab 0.7.4
 
 ## Message cards and silence keys
