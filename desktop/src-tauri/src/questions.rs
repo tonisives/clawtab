@@ -598,7 +598,7 @@ pub(crate) fn prompt_context_key(text: &str) -> String {
     let command_frame = plain
         .lines()
         .find(|line| !line.trim().is_empty())
-        .filter(|line| line.trim() == "Bash command")
+        .filter(|line| is_claude_bash_heading(line))
         .and_then(|_| {
             let mut rules = plain
                 .lines()
@@ -1607,6 +1607,12 @@ fn horizontal_rule(line: &str, glyph: char) -> bool {
     line.starts_with(glyph) && line.chars().all(|character| character == glyph)
 }
 
+fn is_claude_bash_heading(line: &str) -> bool {
+    // Claude can append the agent name and keyboard hints after a middle dot.
+    let title = line.split_once('·').map_or(line, |(title, _)| title);
+    matches!(title.trim(), "Bash command" | "Bash command (unsandboxed)")
+}
+
 fn claude_bash_approval(lines: &[String]) -> Option<(usize, usize)> {
     let question = lines
         .iter()
@@ -1616,7 +1622,7 @@ fn claude_bash_approval(lines: &[String]) -> Option<(usize, usize)> {
         .rposition(|line| horizontal_rule(line.trim(), '─'))
         .map_or(0, |index| index + 1);
     let heading = (start..question).find(|&index| !lines[index].trim().is_empty())?;
-    (lines[heading].trim() == "Bash command").then_some((heading, question))
+    is_claude_bash_heading(&lines[heading]).then_some((heading, question))
 }
 
 /// Extract the prompt from terminal output for the notification card.
@@ -3432,8 +3438,19 @@ Enter to select · Esc to cancel
 
     #[test]
     fn claude_bash_approval_ignores_transcript_redraw_and_command_box_reflow() {
+        for heading in [
+            "Bash command",
+            "Bash command · Test worker    ctrl+o to expand",
+            "Bash command (unsandboxed)",
+            "Bash command (unsandboxed) · Test worker",
+        ] {
+            check_claude_bash_approval(heading);
+        }
+    }
+
+    fn check_claude_bash_approval(heading: &str) {
         let initial = concat!(
-            "\x1b[90m\u{23fa} Searching for 1 pattern… (ctrl+o to expand)\x1b[0m\n\n",
+            "\x1b[90m\u{23fa} Running tests · 18s\x1b[0m\n\n",
             "────────────────────────────────────\n",
             " Bash command\n",
             " Check how tests load the module\n",
@@ -3445,19 +3462,21 @@ Enter to select · Esc to cancel
             " ❯ 1. Yes\n",
             "   2. No\n\n",
             " Esc to cancel · Tab to amend",
-        );
-        let redraw = initial.replace("\u{23fa} Searching", "Searching");
+        )
+        .replace("Bash command", heading);
+        let redraw = initial.replace("\u{23fa} Running tests · 18s", "  Running tests · 19s");
         let resize = redraw
             .replace("──────────────────", "────────────")
             .replace("╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌", "╌╌╌╌╌╌╌╌╌╌╌╌")
             .replace("tests | head", "tests\n │ | head");
         let next_request = resize.replace("head -10", "head -20");
-        let mut pane = agent("%1", initial);
+        let mut pane = agent("%1", &initial);
         pane.12 = ProcessProvider::Claude;
         let mut cache = std::collections::HashMap::new();
         update_question_cache(std::slice::from_ref(&pane), &mut cache);
         let first = cache["%1"].question.clone();
-        assert!(!first.context_lines.contains("Searching for"));
+        assert!(!first.context_lines.contains("Running tests"), "{heading}");
+        assert!(first.context_lines.contains(heading));
 
         for screen in [redraw, resize] {
             record_pane_capture(&mut pane, &screen, 10);
