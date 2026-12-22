@@ -52,12 +52,13 @@ export function StartupTransition({ ready, authenticated, children }: {
   }, []);
 
   useEffect(() => {
-    if (!ready || reducedMotion === null || started.current) return;
+    if (reducedMotion === null || started.current) return;
     started.current = true;
     if (reducedMotion) setSlashed(true);
     else setPlaying(true);
-  }, [ready, reducedMotion]);
+  }, [reducedMotion]);
 
+  const dock = !authenticated && !!target && !reducedMotion;
   const complete = useCallback(() => setSlashed(true), []);
   useEffect(() => {
     if (playing && reducedMotion) { setPlaying(false); setSlashed(true); }
@@ -65,29 +66,28 @@ export function StartupTransition({ ready, authenticated, children }: {
 
   useEffect(() => {
     if (!playing || slashed) return;
-    // The local vector document normally completes in 1.57 seconds. A failed
+    // The local vector document normally completes in about 0.8 seconds. A failed
     // WebView must still release the app, including when it resumes from sleep.
-    const timeout = setTimeout(complete, 2200);
+    const timeout = setTimeout(complete, 1500);
     return () => clearTimeout(timeout);
   }, [playing, slashed, complete]);
 
   useEffect(() => {
-    if (!slashed || exiting.current) return;
+    if (!slashed || !ready || exiting.current) return;
     // Login measures its real destination after the initial route redirect.
     // Direct links to other screens use the same fade as an authenticated launch.
     const timeout = setTimeout(() => {
       exiting.current = true;
-      Animated.timing(exit, { toValue: 1, duration: reducedMotion ? 200 : 500,
+      Animated.timing(exit, { toValue: 1, duration: dock ? 400 : 220,
         easing: curve, useNativeDriver: true }).start(({ finished }) => {
         if (finished) setVisible(false);
       });
     }, !authenticated && !target ? 300 : 0);
     return () => clearTimeout(timeout);
-  }, [slashed, authenticated, target, reducedMotion, exit]);
+  }, [slashed, ready, authenticated, target, dock, exit]);
 
   useEffect(() => () => exit.stopAnimation(), [exit]);
 
-  const dock = !authenticated && target && !reducedMotion;
   const translateX = dock ? target.x + target.width / 2 - width / 2 : 0;
   const translateY = dock ? target.y + target.height / 2 - height / 2 : 0;
   const scale = dock ? target.width / SIZE : reducedMotion ? 1 : 1.35;
@@ -109,7 +109,8 @@ export function StartupTransition({ ready, authenticated, children }: {
             { translateY: exit.interpolate({ inputRange: [0, 1], outputRange: [0, translateY] }) },
             { scale: exit.interpolate({ inputRange: [0, 1], outputRange: [1, scale] }) },
           ] }}>
-          <ClawMark playing={playing} settled={!playing} onComplete={complete} onReady={reveal} />
+          {/* Mount once the motion setting is known, so the mark never reloads to start playing. */}
+          {reducedMotion !== null && <ClawMark playing={!reducedMotion} settled={reducedMotion} onComplete={complete} onReady={reveal} />}
         </Animated.View>
       </View>}
     </View>

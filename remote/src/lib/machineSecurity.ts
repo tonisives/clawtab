@@ -15,6 +15,10 @@ let decode = (text: string) => Uint8Array.from(atob(text), (char) => char.charCo
 let utf8 = (text: string) => new Uint8Array(Buffer.from(text, "utf8"))
 configureMoveNavigation(({ machine, pane }) => router.push({ pathname: "/process/[pane_id]", params: { pane_id: resourceKey(machine, pane).replace(/%/g, "_pct_") } }))
 let creation: Promise<{ signing: Uint8Array; box: Uint8Array }> | null = null
+// Deriving keys is slow on phones and ran for every key press.
+type Derived = { signing: Uint8Array; box: Uint8Array; secretKey: Uint8Array; identity: ClientIdentity; client: string }
+let derived: Promise<Derived> | null = null
+let sharedKeys = new Map<string, Uint8Array>()
 let loadKeys = () => creation ??= (async () => {
   if (Platform.OS === "web") throw new Error("Secure Move requires the desktop or native mobile app's credential storage")
   let saved = await getItem("clawtab_secure_client_v1")
@@ -30,11 +34,13 @@ let loadKeys = () => creation ??= (async () => {
   await setItem("clawtab_secure_client_v1", JSON.stringify({ signing: encode(signing), box: encode(box) }))
   return { signing, box }
 })().catch((error) => { creation = null; throw error })
-let publicKeys = async (): Promise<ClientIdentity> => {
-  let keys = await loadKeys()
-  return { signing_key: encode(nacl.sign.keyPair.fromSeed(keys.signing).publicKey), box_key: encode(nacl.box.keyPair.fromSecretKey(keys.box).publicKey) }
-}
 let fingerprint = (identity: ClientIdentity) => Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, JSON.stringify(identity))
+let clientKeys = () => derived ??= (async () => {
+  let keys = await loadKeys()
+  let pair = nacl.sign.keyPair.fromSeed(keys.signing)
+  let identity = { signing_key: encode(pair.publicKey), box_key: encode(nacl.box.keyPair.fromSecretKey(keys.box).publicKey) }
+  return { ...keys, secretKey: pair.secretKey, identity, client: await fingerprint(identity) }
+})().catch((error) => { derived = null; throw error })
 let machines = async (): Promise<Record<string, MachineIdentity>> => {
   if (Platform.OS === "web") return {}
   return JSON.parse(await getItem("clawtab_secure_machines_v1") ?? "{}")
@@ -46,11 +52,19 @@ let keyFor = async (machine: string) => {
   if (bytes.length !== 32) throw new Error("Invalid pinned machine key")
   return bytes
 }
+let sharedKey = async (machine: string) => {
+  let known = sharedKeys.get(machine)
+  if (known) return known
+  let keys = await clientKeys()
+  let key = nacl.box.before(await keyFor(machine), keys.box)
+  sharedKeys.set(machine, key)
+  return key
+}
 configureMachineSecurity({
   randomId: () => Crypto.randomUUID(),
   publicIdentity: async () => {
-    let identity = await publicKeys()
-    return { identity, fingerprint: await fingerprint(identity) }
+    let { identity, client } = await clientKeys()
+    return { identity, fingerprint: client }
   },
   machines,
   pin: async (identity) => {
@@ -63,24 +77,20 @@ configureMachineSecurity({
     await setItem("clawtab_secure_machines_v1", JSON.stringify(known))
   },
   sign: async (machine, payload) => {
-    let identity = await publicKeys()
-    let client = await fingerprint(identity)
+    let { client, secretKey } = await clientKeys()
     let expires = Date.now() + 60_000
     let message = JSON.stringify(payload)
     let bytes = utf8(`clawtab-command-v1\n${client}\n${machine}\n${expires}\n${message}`)
-    let keys = await loadKeys()
-    let signature = encode(nacl.sign.detached(bytes, nacl.sign.keyPair.fromSeed(keys.signing).secretKey))
+    let signature = encode(nacl.sign.detached(bytes, secretKey))
     return { client, machine, expires, message, signature }
   },
   seal: async (machine, value) => {
-    let keys = await loadKeys()
     let nonce = Crypto.getRandomBytes(nacl.box.nonceLength)
-    let ciphertext = nacl.box(utf8(JSON.stringify(value)), nonce, await keyFor(machine), keys.box)
+    let ciphertext = nacl.box.after(utf8(JSON.stringify(value)), nonce, await sharedKey(machine))
     return { nonce: encode(nonce), ciphertext: encode(ciphertext) }
   },
   open: async (machine, value) => {
-    let keys = await loadKeys()
-    let plaintext = nacl.box.open(decode(value.ciphertext), decode(value.nonce), await keyFor(machine), keys.box)
+    let plaintext = nacl.box.open.after(decode(value.ciphertext), decode(value.nonce), await sharedKey(machine))
     if (!plaintext) throw new Error("Encrypted response authentication failed")
     return JSON.parse(Buffer.from(plaintext).toString("utf8"))
   },

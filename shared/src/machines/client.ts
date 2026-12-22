@@ -30,6 +30,8 @@ export type MachineAppearance = { icon: "clawtab" | "desktop" | "laptop" | "serv
 export type PreferencesApi = (method: string, path: string, body?: Record<string, unknown>) => Promise<Record<string, any>>
 export type MachineState = {
   connected: boolean
+  // The roster and snapshots are from an earlier connection until the relay sends a new roster.
+  reconnecting: boolean
   machines: Machine[]
   selected: string | null
   filter: string | null
@@ -57,6 +59,7 @@ export let splitResource = (key: string) => {
 export let resourceLabel = (key: string) => splitResource(key)?.id ?? key
 let initialState = (): MachineState => ({
   connected: false,
+  reconnecting: false,
   machines: [],
   selected: null,
   filter: null,
@@ -110,6 +113,61 @@ export let subscribeMachines = (listener: () => void) => {
     listeners.delete(listener)
   }
 }
+// A resumed or relaunched app keeps showing its last machines while it connects.
+let RECONNECT_GRACE_MS = 10_000
+let reconnectGrace: ReturnType<typeof setTimeout> | null = null
+let lastRoster: Machine[] = []
+let reconnectWaiters = new Set<() => void>()
+let endReconnectGrace = () => {
+  if (reconnectGrace) clearTimeout(reconnectGrace)
+  reconnectGrace = null
+  let waiters = [...reconnectWaiters]
+  reconnectWaiters.clear()
+  waiters.forEach((resolve) => resolve())
+}
+let startReconnectGrace = () => {
+  if (reconnectGrace) return
+  reconnectGrace = setTimeout(() => {
+    if (state.reconnecting) update({
+      machines: state.machines.map((machine) => ({ ...machine, online: false })),
+      error: state.error ?? "Connection to the machine service was lost. Retrying…",
+    })
+    endReconnectGrace()
+  }, RECONNECT_GRACE_MS)
+}
+// Resolves once the roster is current, or when the machine has to be treated as offline.
+export let machineReady = () => state.reconnecting && reconnectGrace
+  ? new Promise<void>((resolve) => { reconnectWaiters.add(resolve) })
+  : Promise.resolve()
+
+export type MachineCache = Pick<MachineState, "machines" | "snapshots" | "jobGroups" | "machineAppearance" | "agentModels">
+let cachedSnapshots = ["jobs_changed", "detected_processes", "agent_activity", "pinned_items"]
+export let machineCache = (): MachineCache => ({
+  machines: state.machines,
+  jobGroups: state.jobGroups,
+  machineAppearance: state.machineAppearance,
+  agentModels: state.agentModels,
+  snapshots: Object.fromEntries(Object.entries(state.snapshots).map(([id, snapshot]) => [id, Object.fromEntries(
+    cachedSnapshots.flatMap((kind) => !snapshot[kind] ? [] : [[kind, kind !== "detected_processes" ? snapshot[kind] : {
+      ...snapshot[kind],
+      // Terminal contents stay in memory only.
+      processes: (snapshot[kind].processes ?? []).map((process: MachineMessage) => ({ ...process, log_lines: "" })),
+    }]]),
+  )])),
+})
+export let hydrateMachines = (cached: MachineCache) => {
+  if (!retryConnection || state.machines.length || state.connectionId || !cached.machines?.length) return
+  lastRoster = cached.machines
+  startReconnectGrace()
+  update({
+    machines: cached.machines,
+    snapshots: cached.snapshots ?? {},
+    jobGroups: Object.keys(state.jobGroups).length ? state.jobGroups : cached.jobGroups ?? {},
+    machineAppearance: Object.keys(state.machineAppearance).length ? state.machineAppearance : cached.machineAppearance ?? {},
+    agentModels: state.agentModels ?? cached.agentModels ?? null,
+    reconnecting: true,
+  })
+}
 export let useMachines = () => useSyncExternalStore(subscribeMachines, machineState, machineState)
 export let selectMachine = (selected: string | null) => update({ selected })
 export let applyAccountPreferences = (preferences: Record<string, any>) => {
@@ -154,6 +212,7 @@ export let machineRequest = async (
   if (
     !socket ||
     socket.readyState !== WebSocket.OPEN ||
+    state.reconnecting ||
     !state.machines.some((m) => m.id === machine && m.online)
   )
     return Promise.reject(new Error("Machine is offline"))
@@ -233,14 +292,17 @@ export let machineHostRequest = async (
   request: MachineMessage,
   timeout = 30_000,
 ) => {
+  if (state.reconnecting) await machineReady()
   let response = request.action?.startsWith("transfer_") && !state.machines.some((item) => item.id === machine && item.capabilities?.includes("signed_commands_v1"))
     ? await transferRequest(machine, request, timeout)
     : await machineRequest(machine, { type: "host_request", request }, timeout)
   if (response.error) throw new Error(response.error)
   return response.result as MachineMessage
 }
+// Requests cut off by a reconnect are sent again with the next roster.
+let reportError = (error: Error) => { if (!state.reconnecting) update({ error: error.message }) }
 export let machineSend = (machine: string, message: MachineMessage) => {
-  void machineRequest(machine, message).catch((error) => update({ error: error.message }))
+  void machineRequest(machine, message).catch(reportError)
 }
 export let sendResource = (message: MachineMessage) => {
   if (message.type === "set_auto_yes_panes" || message.type === "merge_pinned_items") {
@@ -287,14 +349,17 @@ export let sendResource = (message: MachineMessage) => {
   if (pinPrefix)
     payload.key = pinPrefix + resourceLabel(String(payload.key).slice(pinPrefix.length))
   let originalId = message.id
-  void machineRequest(machine, payload)
+  // Actions wait for a short reconnect. Subscriptions are replayed separately.
+  let ready = state.reconnecting && originalId && message.type !== "subscribe_pty"
+  let target = machine
+  void (ready ? machineReady().then(() => machineRequest(target, payload)) : machineRequest(machine, payload))
     .then((reply) => {
       events.forEach((listener) =>
         listener(machine, { ...reply, ...(originalId ? { id: originalId } : {}) }),
       )
     })
     .catch((error) => {
-      update({ error: error.message })
+      reportError(error)
       if (originalId)
         events.forEach((listener) =>
           listener(machine, {
@@ -316,6 +381,7 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
   let reconnect: ReturnType<typeof setTimeout> | undefined
   let backoff = 1000
   let connecting = false
+  let attempt = 0
   let lastReceived = Date.now()
   let disconnectSocket: (() => void) | null = null
   let preferencesLoading = false
@@ -342,9 +408,10 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
   let connect = async () => {
     if (stopped || connecting) return
     connecting = true
+    let current = ++attempt
     try {
       let url = await getUrl()
-      if (stopped) return
+      if (stopped || current !== attempt) return
       let ws = new WebSocket(url.replace(/\/(?:v2\/)?ws\?/, "/v2/ws?") + "&managed_sessions=1")
       socket = ws
       lastReceived = Date.now()
@@ -384,10 +451,12 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
           clearTimeout(watchdog)
           backoff = 1000
           let machines = data.machines as Machine[]
+          lastRoster = machines
           let known = new Map(
-            state.machines.filter((m) => m.online).map((m) => [m.id, m.connection_id]),
+            state.reconnecting ? [] : state.machines.filter((m) => m.online).map((m) => [m.id, m.connection_id]),
           )
           update({
+            reconnecting: false,
             selected: machines.some((m) => m.id === state.selected) ? state.selected : null,
             filter: machines.some((m) => m.id === state.filter) ? state.filter : null,
             machines,
@@ -396,6 +465,7 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
               Object.entries(state.snapshots).filter(([id]) => machines.some((m) => m.id === id)),
             ),
           })
+          endReconnectGrace()
           void refreshPreferences()
           for (let machine of machines.filter(
             (m) => m.online && (!known.has(m.id) || known.get(m.id) !== m.connection_id),
@@ -502,13 +572,15 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
           request.reject(new Error("Connection lost; operation outcome may be pending"))
         }
         pending.clear()
+        let keepRoster = !stopped && state.machines.some((m) => m.online)
+        if (keepRoster) startReconnectGrace()
         update({
           connected: false,
-          error: "Connection to the machine service was lost. Retrying…",
-          machines: state.machines.map((m) => ({ ...m, online: false })),
+          reconnecting: state.machines.length > 0,
+          error: keepRoster ? null : "Connection to the machine service was lost. Retrying…",
           controllers: {},
-  controlEpochs: {},
-  terminalSizes: {},
+          controlEpochs: {},
+          terminalSizes: {},
         })
         if (!stopped) {
           reconnect = setTimeout(connect, backoff)
@@ -519,25 +591,34 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
       ws.onclose = disconnect
       ws.onerror = disconnect
     } catch (error) {
-      if (stopped) return
+      if (stopped || current !== attempt) return
       update({ connected: false, error: machineErrorMessage(error, "Cannot connect to the machine service") })
       if (!stopped) {
         reconnect = setTimeout(connect, backoff)
         backoff = Math.min(backoff * 2, 30_000)
       }
     } finally {
-      connecting = false
+      if (current === attempt) connecting = false
     }
   }
   retryConnection = (force = false) => {
-    if (stopped || connecting) return
+    if (stopped || (connecting && !force)) return
+    // A request suspended with the app may never settle. Start over instead.
+    attempt++
+    connecting = false
     if (socket) {
       if (!force && socket.readyState === WebSocket.OPEN) return
       disconnectSocket?.()
     }
     clearTimeout(reconnect)
     backoff = 1000
-    update({ error: null })
+    if (force && state.reconnecting) {
+      // The previous grace period may have run out while the app was suspended.
+      if (reconnectGrace) clearTimeout(reconnectGrace)
+      reconnectGrace = null
+      startReconnectGrace()
+      update({ error: null, machines: lastRoster })
+    } else update({ error: null })
     void connect()
   }
   void connect()
@@ -579,7 +660,9 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
     }
     pending.clear()
     disconnectSocket?.()
+    lastRoster = []
     update(initialState())
+    endReconnectGrace()
   }
   return stopConnection
 }

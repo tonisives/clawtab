@@ -19,7 +19,6 @@ type NotificationState = {
   setDeepLinkQuestionId: (id: string | null) => void;
   hydrateFromHistory: (items: NotificationHistoryItem[]) => void;
   injectFromNotification: (question: ClaudeQuestion) => void;
-  hydrateQuestionsFromCache: (questions: ClaudeQuestion[]) => void;
   enableAutoYes: (paneId: string) => void;
   disableAutoYes: (paneId: string) => void;
   setAutoYesPanes: (paneIds: string[]) => void;
@@ -106,14 +105,6 @@ export const useNotificationStore = create<NotificationState>((set) => ({
         return state;
       }
       return { questions: [...state.questions, question] };
-    }),
-
-  hydrateQuestionsFromCache: (questions) =>
-    set((state) => {
-      if (state.hasDesktopQuestions) return state;
-      return {
-        questions: questions.filter((q) => !autoYesApplies(q, state.autoYesPaneIds)),
-      };
     }),
 
   enableAutoYes: (paneId) =>

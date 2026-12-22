@@ -141,6 +141,8 @@ button.send { flex: none; align-self: flex-end; min-width: 54px; padding: 7px 12
 .block-label { font-size: 11px; font-weight: 500; color: var(--muted); margin: 10px 0 5px; }
 .code, .logs { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #0a0a0a; border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0 0 10px; tab-size: 2; }
 .logs { color: #dee2e6; }
+.terminal-table { display: inline-block; max-width: 100%; overflow-x: auto; white-space: pre; vertical-align: top; touch-action: pan-x pan-y; }
+.terminal-rule { display: inline-block; overflow: hidden; white-space: pre; vertical-align: top; }
 .diff-line { display: block; min-height: 1.5em; }
 .diff-add { background: #1c3022; color: #b4dfba; }
 .diff-remove { background: #361e23; color: #edb5bc; }

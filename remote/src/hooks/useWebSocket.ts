@@ -21,6 +21,7 @@ import {
   messagePending,
   resolveEnabledModels,
   hostModelCatalog,
+  machineCache,
   type MachineMessage,
 } from "@clawtab/shared"
 import { getWsUrl, registerMachinePushToken, isInvalidRefreshError, machineApi } from "../api/client"
@@ -40,6 +41,7 @@ import {
   releaseActivePtySubscriptions,
 } from "./usePty"
 import { terminalCache } from "../lib/terminalCache"
+import { cancelMachineCache, flushMachineCache, saveMachineCache } from "../lib/jobCache"
 import { dispatchAgentActionProgress } from "../lib/agentActions"
 import { useTerminalSettings } from "../store/terminalSettings"
 import { getPushToken } from "../lib/notifications"
@@ -77,10 +79,13 @@ let synchronize = () => {
   let jobs = useJobsStore.getState()
   let snapshot = machineJobs()
   const onlineMachines = state.machines.filter(machine => machine.online && (!state.filter || machine.id === state.filter));
-  const jobsReady = state.connected && !!state.connectionId && onlineMachines.every(machine => state.snapshots[machine.id]?.jobs_changed);
-  const processesReady = state.connected && !!state.connectionId && onlineMachines.every(machine => state.snapshots[machine.id]?.detected_processes);
+  const current = state.connected && !state.reconnecting && !!state.connectionId
+  const jobsReady = current && onlineMachines.every(machine => state.snapshots[machine.id]?.jobs_changed);
+  const processesReady = current && onlineMachines.every(machine => state.snapshots[machine.id]?.detected_processes);
   // Roster and preferences arrive before the host snapshots. Keep the saved
   // selection until its machine has actually reported its jobs and agents.
+  if (state.reconnecting && !jobs.jobs.length && !jobs.detectedProcesses.length)
+    jobs.hydrateFromCache(snapshot.jobs, snapshot.statuses, machineProcesses())
   if (jobsReady) jobs.setJobs(snapshot.jobs, snapshot.statuses)
   if (processesReady) jobs.setDetectedProcesses(machineProcesses())
   useJobsStore.setState({ loaded: jobsReady, processesLoaded: processesReady })
@@ -162,8 +167,9 @@ export let useWebSocket = () => {
       for (let [pane, execution] of executions)
         if (nextExecutions.get(pane) !== execution) { terminalCache.delete(pane); deleteMessageShell(pane); }
       executions = nextExecutions
-      let connected = machineState().connected && machineState().machines.some((m) => m.online)
-      if (machineState().connected && machineState().machines.some((machine) => machine.owned && machine.online)) { trackConnectedHost(); void trackFunnel("host_connected") }
+      let live = machineState().connected && !machineState().reconnecting
+      let connected = live && machineState().machines.some((m) => m.online)
+      if (live && machineState().machines.some((machine) => machine.owned && machine.online)) { trackConnectedHost(); void trackFunnel("host_connected") }
       let nextHosts = new Map(
         machineState()
           .machines.filter((machine) => machine.online)
@@ -179,6 +185,7 @@ export let useWebSocket = () => {
       hostConnections = nextHosts
       wasConnected = connected
       synchronize()
+      if (userId && live && useJobsStore.getState().loaded && useJobsStore.getState().processesLoaded) saveMachineCache(userId, machineCache)
       if (replay) replayActivePtySubscriptions()
     })
     let unlisten = onMachineEvent((machine, raw) => {
@@ -233,6 +240,7 @@ export let useWebSocket = () => {
       }
       if (next !== "background") return
       wasBackgrounded = true
+      flushMachineCache()
       releaseActivePtySubscriptions()
       let state = machineState()
       for (let [key, controller] of Object.entries(state.controllers)) {
@@ -243,6 +251,7 @@ export let useWebSocket = () => {
     })
     return () => {
       active = false
+      cancelMachineCache()
       appState.remove()
       unlisten()
       unsubscribe()

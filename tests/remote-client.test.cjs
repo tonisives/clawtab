@@ -474,3 +474,65 @@ test('Home initialization preserves an existing group for the included folder', 
   assert.equal(writes, 0);
   assert.equal(client.machineState().jobGroups[b].name, 'My workspace');
 });
+
+const roster = (generation, online = true) => ({ type: 'machines', connection_id: generation, machines: [{ id: a, online, owned: true }] });
+const manualTimers = () => {
+  let next = 0; const queue = new Map();
+  return { queue, run: delay => { for (const [id, item] of [...queue]) if (item.delay === delay) { queue.delete(id); item.callback(); } },
+    globals: { setTimeout: (callback, delay) => { queue.set(++next, { callback, delay }); return next; }, clearTimeout: id => queue.delete(id), setInterval: () => 1, clearInterval: () => {} } };
+};
+
+test('returning to the app keeps machines online and holds commands until the new roster', async (t) => {
+  let { client, sockets } = load();
+  let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
+  await new Promise(setImmediate); sockets[0].onopen(); sockets[0].receive(roster('first'));
+  client.reconnectMachines();
+  await new Promise(setImmediate);
+  assert.equal(client.machineState().reconnecting, true);
+  assert.equal(client.machineState().machines[0].online, true);
+  assert.equal(client.machineState().error, null);
+  let reply = client.machineHostRequest(a, { action: 'message', command: { op: 'pane_context' } });
+  let settled = false; reply.finally(() => { settled = true; }).catch(() => {});
+  let ws = sockets.at(-1);
+  assert.notEqual(ws, sockets[0]);
+  ws.onopen(); await new Promise(setImmediate);
+  assert.equal(settled, false, 'the shell waits instead of reporting an offline machine');
+  ws.receive(roster('second')); await new Promise(setImmediate);
+  assert.equal(client.machineState().reconnecting, false);
+  assert.ok(ws.sent.some(message => JSON.stringify(message).includes('pane_context')));
+  stop(); await assert.rejects(reply);
+});
+
+test('a relay that stays unreachable marks machines offline after the grace period', async (t) => {
+  let timers = manualTimers(), { client, sockets } = load(timers.globals);
+  let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
+  await new Promise(setImmediate); sockets[0].onopen(); sockets[0].receive(roster('first'));
+  sockets[0].close();
+  assert.equal(client.machineState().machines[0].online, true);
+  timers.run(10_000);
+  assert.equal(client.machineState().machines[0].online, false);
+  assert.ok(client.machineState().error);
+});
+
+test('saved machines appear before the relay answers and never replace live ones', async (t) => {
+  let { client, sockets } = load();
+  let cached = { machines: roster('saved').machines, snapshots: { [a]: { jobs_changed: { jobs: [] } } } };
+  client.hydrateMachines(cached);
+  assert.equal(client.machineState().machines.length, 0, 'a signed-out client ignores saved machines');
+  let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
+  client.hydrateMachines(cached);
+  assert.equal(client.machineState().machines[0].id, a);
+  assert.equal(client.machineState().reconnecting, true);
+  await new Promise(setImmediate); sockets[0].onopen();
+  sockets[0].receive({ type: 'machines', connection_id: 'live', machines: [{ id: b, online: true, owned: true }] });
+  client.hydrateMachines(cached);
+  assert.deepEqual(Array.from(client.machineState().machines, machine => machine.id), [b]);
+});
+
+test('saved machines leave terminal output out', async (t) => {
+  let { client, sockets } = load();
+  let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
+  await new Promise(setImmediate); sockets[0].onopen(); sockets[0].receive(roster('first'));
+  sockets[0].receive({ machine_id: a, message: { type: 'detected_processes', processes: [{ pane_id: '%1', log_lines: 'private output' }] } });
+  assert.equal(JSON.stringify(client.machineCache()).includes('private output'), false);
+});

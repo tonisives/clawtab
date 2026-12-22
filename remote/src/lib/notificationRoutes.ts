@@ -34,7 +34,7 @@ export function notificationProcessRoute(paneId: string) {
 
 // A suspended web tab can reload directly into the inbox with no router history.
 export function isAgentPath(path: string) {
-  return /^\/(process|job)\/[^/?#]+$/.test(path);
+  return /^\/(process|job)\/[^?#]+$/.test(path);
 }
 
 export function rememberAgentPath(userId: string, path: string) {

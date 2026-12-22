@@ -66,6 +66,7 @@ function harness() {
     '../store/messages': messages,
     '../lib/messageActions': actions,
     '../lib/cacheMessageShell': { clearMessageShellCache() {}, deleteMessageShell() {} },
+    '../lib/jobCache': { cancelMachineCache() {}, flushMachineCache() {}, saveMachineCache() {} },
     '../lib/terminalCache': { terminalCache: { clear: () => { clearedTerminal = true; } } },
     '../lib/wsRuntime': { setWsSend: send => { wsSend = send; } },
     '../store/terminalSettings': { useTerminalSettings: { getState: () => ({ hydrate: async () => {} }) } },
@@ -136,27 +137,26 @@ test('an expired connection from the previous account cannot sign out the next a
   assert.equal(app.status().logoutCalls, 0);
 });
 
-test('jobs and questions load only from their account and ignore the old unowned cache', async () => {
+test('saved machines load only from their account and disappear on sign-out', async () => {
   const app = harness(), timers = new Map(); let nextTimer = 0;
   const cache = load('remote/src/lib/jobCache.ts', { '@react-native-async-storage/async-storage': app.asyncStorage }, {
     setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; },
     clearTimeout: id => timers.delete(id),
   });
+  const read = name => () => ({ machines: [{ id: name, online: true }], snapshots: {} });
   app.storage.set('clawtab_cached_jobs', JSON.stringify([{ name: 'old-personal-job' }]));
-  app.storage.set('clawtab_cached_questions', JSON.stringify([{ question_id: 'old-personal-question' }]));
-  assert.equal(await cache.loadCache('bob'), null);
-  cache.saveJobsCache('alice', [{ name: 'private-job' }], { 'private-job': { state: 'running' } });
-  cache.saveQuestionsCache('alice', [{ question_id: 'private-question' }]);
-  for (const callback of timers.values()) callback(); timers.clear();
-  const personal = await cache.loadCache('alice');
-  assert.equal(personal.jobs[0].name, 'private-job');
-  assert.equal(personal.questions[0].question_id, 'private-question');
-  assert.equal(await cache.loadCache('bob'), null);
-  cache.saveQuestionsCache('alice', [{ question_id: 'delayed-personal-question' }]);
+  assert.equal(await cache.loadMachineCache('bob'), null);
+  cache.saveMachineCache('alice', read('first'));
+  cache.saveMachineCache('alice', read('latest'));
+  assert.equal(timers.size, 1, 'updates are saved together');
+  for (const callback of [...timers.values()]) callback();
+  assert.equal((await cache.loadMachineCache('alice')).machines[0].id, 'latest');
+  assert.equal(await cache.loadMachineCache('bob'), null);
+  cache.saveMachineCache('alice', read('delayed'));
   await cache.clearCache('alice');
   assert.equal(timers.size, 0);
-  assert.equal(await cache.loadCache('alice'), null);
-  assert.equal(app.storage.has('clawtab_cached_questions'), false);
+  assert.equal(await cache.loadMachineCache('alice'), null);
+  assert.equal(app.storage.has('clawtab_cached_jobs'), false);
 });
 
 test('demo headers cannot expose or open a stale personal notification badge', () => {

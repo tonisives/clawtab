@@ -1,5 +1,5 @@
 // Vector artwork and spring timings from tools/claw-motion-preview/index.tsx.
-// Keep the startup mark at full size; the slash begins when account loading ends.
+// Keep the startup mark at full size. It plays once while the app loads behind it.
 export const startupBackground = "#11111f";
 const artwork = `  const arrivalClaws = [{"d":"M625 130 L588 156 L536 197 L474 251 L420 301 L404 314 L400 318 L396 324 L392 337 L384 353 L370 367 L348 382 L342 394 L298 464 L250 552 L250 554 L238 576 L238 578 L228 597 L224 608 L210 635 L190 689 L190 691 L204 676 L220 652 L260 597 L276 577 L280 570 L284 565 L320 518 L328 511 L360 472 L362 471 L364 467 L378 454 L408 430 L416 408 L416 405 L426 384 L436 374 L454 360 L462 344 L484 317 L488 310 L492 305 L514 276 L516 275 L518 271 L558 221 L560 217 L622 141 L626 135 L626 131Z","top":[625,130],"bottom":[190,691]},{"d":"M778 185 L734 216 L680 256 L602 319 L566 350 L552 360 L548 367 L536 391 L532 396 L518 409 L492 422 L490 424 L482 436 L430 500 L398 545 L394 549 L342 630 L302 700 L268 767 L244 820 L238 836 L240 837 L241 838 L242 837 L250 828 L258 815 L320 731 L384 650 L460 561 L466 555 L498 533 L504 523 L504 521 L512 505 L516 499 L546 464 L550 456 L560 440 L564 436 L582 425 L586 421 L646 348 L648 347 L650 343 L658 335 L720 260 L722 259 L726 253 L766 207 L778 191 L780 186Z","top":[778,185],"bottom":[241,838]},{"d":"M821 324 L768 363 L682 432 L648 457 L646 459 L634 484 L618 498 L592 512 L590 515 L504 631 L502 634 L466 689 L430 749 L410 788 L412 792 L506 691 L596 600 L624 574 L650 557 L660 531 L666 521 L676 511 L690 501 L694 497 L700 488 L712 472 L720 463 L738 438 L816 338 L822 328 L822 325Z","top":[821,324],"bottom":[411,792]}];
   const arrivalClamp = value => Math.max(0, Math.min(1, value));
@@ -68,12 +68,12 @@ export function clawArrivalDocument(playing: boolean, settled = false) {
   const report = () => { const message = JSON.stringify({clawArrival: "complete"});
     if(window.ReactNativeWebView) window.ReactNativeWebView.postMessage(message);
     else parent.postMessage(message, "*"); };
-  arrivalFrame(icon, ${settled ? 150 : 56});
+  arrivalFrame(icon, ${settled ? 150 : 44});
   if (${playing}) {
     let started;
     function advance(now) {
       started ??= now;
-      const frame = Math.min(150, 56 + (now - started) * .06);
+      const frame = Math.min(150, 44 + (now - started) * .13);
       arrivalFrame(icon, frame);
       if(frame < 150) requestAnimationFrame(advance); else report();
     }

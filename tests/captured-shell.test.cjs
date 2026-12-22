@@ -90,7 +90,7 @@ test("older shells report control failures before forwarding any input", async (
 function choices(host) {
   const question = { pane_id: "machine-b::%12", question_id: "machine-b::first",
     options: [{ number: "1", label: "Yes" }, { number: "3", label: "No" }] };
-  const errors = [], answers = [], ordinary = [];
+  const errors = [], answers = [], ordinary = [], records = [], actions = [];
   const state = { questions: [question], answerQuestion: id => answers.push(id) };
   const platform = { OS: "web" };
   const modules = {
@@ -99,14 +99,16 @@ function choices(host) {
     "../store/notifications": { useNotificationStore: { getState: () => state } },
     "../lib/capturedShell": load(host),
     "../lib/platform": { alertError: (...args) => errors.push(args) },
+    "../lib/messageActions": { messageAction: async action => { actions.push(action); } },
+    "../store/messages": { useMessageStore: { getState: () => ({ records }) }, questionMessage: records => records[0] },
   };
   const hooks = {};
   const source = fs.readFileSync(require.resolve("../remote/src/hooks/useQuestionTransport.ts"), "utf8");
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
     { exports: hooks, require: name => modules[name], Error });
   const base = { sendInput: async (...args) => ordinary.push(args) };
-  return { question, platform, state, answers, errors, ordinary,
-    send: hooks.claudeChoiceSender(question, "claude"),
+  return { question, platform, state, answers, errors, ordinary, records, actions,
+    send: hooks.choiceSender(question, "claude"),
     transport: (provider = "claude") => hooks.useQuestionTransport(base, question, provider) };
 }
 
@@ -142,17 +144,40 @@ test("approvals wait for confirmation, ignore repeat taps and leave failed choic
   assert.equal(calls, 2);
 });
 
-test("other providers, native, commands and free text keep their original input handling", async () => {
-  const app = choices(() => assert.fail("unexpected literal key"));
+test("phones answer Claude the same way as the web", async () => {
+  const calls = [];
+  const app = choices(async (machine, request) => { calls.push(request.command.text); return { sent: true }; });
+  app.platform.OS = "ios";
+  await app.send("3");
+  assert.deepEqual(calls, ["3"]);
+  assert.deepEqual(app.answers, [app.question.question_id]);
+});
+
+test("other agents and command prompts answer through their message without terminal control", async () => {
+  for (const provider of ["codex", "claude"]) {
+    const app = choices(() => assert.fail("unexpected key"));
+    if (provider === "claude") app.question.input_mode = "command";
+    app.records.push({ machine_id: "machine-b", id: "message", request: { actions: [{ id: "option-1" }, { id: "option-3" }] } });
+    await app.transport(provider).sendInput("build", "3");
+    assert.deepEqual(JSON.parse(JSON.stringify(app.actions)), [{ machine: "machine-b", id: "message", op: "respond", action_id: "option-3" }]);
+    assert.deepEqual(app.answers, [app.question.question_id]);
+    assert.deepEqual(app.ordinary, []);
+  }
+  const keys = [];
+  const app = choices(async (machine, request) => { keys.push(request.command.text); return { sent: true }; });
   await app.transport("codex").sendInput("build", "1");
+  assert.deepEqual(keys, ["1", "\r"], "a question without a message is typed and submitted");
+  app.question.input_mode = "select";
+  app.state.questions = [app.question];
+  await app.transport("codex").sendInput("build", "1");
+  assert.equal(keys.length, 2);
+  assert.match(app.errors[0][1], /Open the message/);
+});
+
+test("free text keeps its original input handling", async () => {
+  const app = choices(() => assert.fail("unexpected key"));
   await app.transport().sendInput("build", "3", "an explanation");
   await app.transport().sendInput("build", "continue");
-  app.platform.OS = "ios";
-  await app.transport().sendInput("build", "3");
-  app.platform.OS = "web";
-  app.question.input_mode = "command";
-  await app.transport().sendInput("build", "1");
-  assert.equal(app.ordinary.length, 5);
-  assert.deepEqual(app.errors, []);
+  assert.equal(app.ordinary.length, 2);
   assert.deepEqual(app.answers, []);
 });

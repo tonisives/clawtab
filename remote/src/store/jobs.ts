@@ -48,7 +48,7 @@ interface JobsState {
   removeDetectedProcess: (paneId: string) => void;
   setQueryDetailsHidden: (paneId: string, hidden: boolean) => void;
   setProcessDisplayName: (paneId: string, displayName?: string) => void;
-  hydrateFromCache: (jobs: RemoteJob[], statuses: Record<string, JobStatus>) => void;
+  hydrateFromCache: (jobs: RemoteJob[], statuses: Record<string, JobStatus>, processes: DetectedProcess[]) => void;
   setDesktopSettings: (enabledModels: Record<string, string[]>, defaultProvider: string, defaultModel?: string) => void;
 }
 
@@ -83,7 +83,8 @@ export const useJobsStore = create<JobsState>((set) => ({
       return ignoreUntil <= now;
     });
     const previousByPaneId = new Map(
-      state.detectedProcesses.map((process) => [process.pane_id, process]),
+      // Saved rows have no terminal output to compare with.
+      state.detectedProcesses.filter((process) => !process._cached).map((process) => [process.pane_id, process]),
     );
     const visibleProcesses = incomingProcesses.map((process) => {
       const previous = previousByPaneId.get(process.pane_id);
@@ -285,10 +286,23 @@ export const useJobsStore = create<JobsState>((set) => ({
       ),
     })),
 
-  hydrateFromCache: (jobs, statuses) =>
+  hydrateFromCache: (jobs, statuses, processes) =>
     set((state) => {
-      if (state.loaded) return state;
-      return { jobs, statuses, cachedLoad: true };
+      if (state.loaded || state.processesLoaded) return state;
+      return {
+        jobs,
+        statuses,
+        detectedProcesses: processes.map((process) => {
+          const startedAt = parsedTimestamp(process.session_started_at);
+          return {
+            ...process,
+            _cached: true,
+            _last_user_message: Math.max(process.last_user_message_at ?? 0, startedAt),
+            _last_activity: startedAt,
+          };
+        }),
+        cachedLoad: true,
+      };
     }),
 
   setDesktopSettings: (enabledModels, defaultProvider, defaultModel) =>

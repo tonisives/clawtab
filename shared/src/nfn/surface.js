@@ -394,6 +394,7 @@
   let mobilePreloads = 0;
   let shellReply = false, shellSending = false, shellInputTimer = null, lastMobileChrome = "", mobileArrival = 0, receivedMobileSnapshot = false;
   const shellInputQueue = [];
+  let shellEchoTimers = [], shellInputRevision = 0;
   const mobileHost = () => Boolean(window.ReactNativeWebView);
   function captureMobileShell(id, useCache = false) {
     if (useCache && mobileShellContexts.has(id) && Date.now() - mobileShellCapturedAt.get(id) < 15000) {
@@ -439,22 +440,31 @@
     shellSending = true;
     const item = shellInputQueue.shift();
     try {
-      await call({ op: "shell_input", ...item });
+      const value = await call({ op: "shell_input", ...item });
+      shellInputRevision++;
+      if (typeof value?.log === "string" && current === item.id) showLog(value.log);
       if (shellInputErrors.delete(item.id)) { actionErrors.delete(item.id); if (current === item.id) updateCard(); }
     }
     catch (error) { shellInputErrors.add(item.id); showError(new Error("Input was not sent: " + String(error.message || error)), item.id); }
     finally {
       shellSending = false;
       if (shellInputQueue.length) flushShellInput();
-      else if (current === item.id) refreshContext();
+      else followShellEcho(item.id);
     }
+  }
+  // Programs redraw a moment after they receive a key. Check again soon instead
+  // of waiting for the regular one-second refresh.
+  function followShellEcho(id) {
+    shellEchoTimers.forEach(clearTimeout);
+    shellEchoTimers = [0, 80, 200, 450].map(delay => setTimeout(() => { if (current === id) refreshContext(); }, delay));
   }
   function sendShellInput(text) {
     if (!text || !current) return;
     const last = shellInputQueue.at(-1);
     if (last?.id === current) last.text += text;
     else shellInputQueue.push({ id: current, text });
-    if (!shellSending && !shellInputTimer) shellInputTimer = setTimeout(flushShellInput, 20);
+    // Keys typed while a request is in flight are sent together after it.
+    if (!shellSending && !shellInputTimer) shellInputTimer = setTimeout(flushShellInput, 0);
   }
   function setShellReply(open) {
     if (!card || !records.get(current)?.request.source?.pane_id) return;
@@ -501,6 +511,45 @@
   window.addEventListener("resize", () => { requestAnimationFrame(followMobileShell); });
   window.addEventListener("message_layout", followMobileShell);
   function stripAnsi(text) { return String(text || "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, ""); }
+  const ansiCodes = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+  const edgeSpace = "(?:[ \\t]|\\x1b\\[[0-?]*[ -/]*[@-~]|\\x1b\\][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\))+";
+  const leadingSpace = new RegExp("^" + edgeSpace), trailingSpace = new RegExp(edgeSpace + "$");
+  const keepCodes = text => (text.match(ansiCodes) || []).join("");
+  function textColumns(text) {
+    let columns = 0;
+    for (const char of text) {
+      if (/\p{M}|\u200d|\ufe0f/u.test(char)) continue;
+      columns += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1;
+    }
+    return columns;
+  }
+  const terminalRule = text => /^─{20}/.test(text) && !/[│┌┬┐├┼┤└┴┘]/.test(text);
+  const terminalTable = text => /^\s*[│┌├└].*[│┐┤┘]$/.test(text || "");
+  // Claude Code breaks its text at the width of the host pane, so tmux sees hard
+  // line breaks. Join those rows again to let them wrap at the width shown here.
+  function joinClaudeRows(lines) {
+    const rows = lines.map(line => stripAnsi(line).trimEnd());
+    const columns = rows.findLast(terminalRule)?.length;
+    if (!columns || !rows.some(row => /^\s*[⏺●⎿❯]/.test(row))) return lines;
+    const marker = /^\s*(?:[-*•⏺●⎿❯✻✽※☐☒✔]|\d+[.)]|\[.\])\s+/, fixed = /[─│┌┬┐├┼┤└┴┘╭╮╰╯]|^\s*\d+ +[+-]? /;
+    const joined = [];
+    let indent = 0;
+    rows.forEach((row, index) => {
+      const previous = rows[index - 1], next = row.trimStart(), spaces = row.length - next.length;
+      const continues = previous && next && spaces > 0 && spaces === indent && !marker.test(row)
+        && !fixed.test(row) && !fixed.test(previous) && !/[;{}]$/.test(previous)
+        && textColumns(previous) > columns / 2 && textColumns(previous) <= columns && textColumns(previous) + 1 + textColumns(next.split(" ", 1)[0]) > columns - 2;
+      if (!continues) {
+        indent = marker.exec(row)?.[0].length ?? spaces;
+        joined.push(lines[index]);
+        return;
+      }
+      // A word longer than the row is split without a space.
+      const split = textColumns(previous) === columns && !previous.trimStart().includes(" ");
+      joined.push(joined.pop().replace(trailingSpace, keepCodes) + (split ? "" : " ") + lines[index].replace(leadingSpace, keepCodes));
+    });
+    return joined;
+  }
   function renderAnsi(parent, raw) {
     // Match the palette in shared/util/ansi.ts, using text nodes for terminal output.
     const palette = ["#4a4a4a", "#ff6b6b", "#69db7c", "#ffd43b", "#74c0fc", "#da77f2", "#66d9e8", "#dee2e6", "#868e96", "#ff8787", "#8ce99a", "#ffe066", "#a5d8ff", "#e599f7", "#99e9f2", "#f8f9fa"];
@@ -516,18 +565,31 @@
     while (lines.length && !stripAnsi(lines[lines.length - 1]).trim()) lines.pop();
     let prefix = "";
     while (lines.length && !stripAnsi(lines[0]).trim()) prefix += (lines.shift().match(/\x1b\[[0-?]*[ -/]*[@-~]/g) || []).join("");
-    const visibleRows = lines.map(line => Boolean(stripAnsi(line).trim()));
-    const text = prefix + lines.join("\n"), fragment = document.createDocumentFragment();
-    let row = 0, hyperlink;
+    const shown = joinClaudeRows(lines);
+    const visibleRows = shown.map(line => stripAnsi(line).trimEnd());
+    const text = prefix + shown.join("\n"), fragment = document.createDocumentFragment();
+    let row = 0, hyperlink, table;
     let last = 0, foreground, background, bold = false, dim = false, italic = false, underline = false, inverse = false;
     const append = value => {
       if (!value) return;
       for (const part of value.split(/(\n)/)) {
-        if (part === "\n") { fragment.append(document.createTextNode(part)); row++; continue; }
+        if (part === "\n") {
+          row++;
+          if (!terminalTable(visibleRows[row])) table = null;
+          (table || fragment).append(document.createTextNode(part));
+          continue;
+        }
         if (!part || !visibleRows[row]) continue;
+        // Table rows keep their columns and scroll sideways when they do not fit.
+        if (!table && terminalTable(visibleRows[row])) { table = el("span", "terminal-table"); fragment.append(table); }
         const node = hyperlink ? externalLink(part, hyperlink) : el("span", "", part);
+        if (terminalRule(part) && terminalRule(visibleRows[row])) {
+          // Keep a divider on one row, with room for its label.
+          const rest = visibleRows[row].length - part.trimEnd().length;
+          node.className = "terminal-rule"; node.style.maxWidth = `calc(100% - ${rest}ch)`;
+        }
         Object.assign(node.style, { color: inverse ? background || "#000" : foreground || "", backgroundColor: inverse ? foreground || "#dee2e6" : background || "", fontWeight: bold ? "bold" : "", opacity: dim ? ".6" : "", fontStyle: italic ? "italic" : "", textDecoration: underline ? "underline" : "" });
-        fragment.append(node);
+        (table || fragment).append(node);
       }
     };
     for (const match of text.matchAll(/\x1b\[([0-?]*[ -/]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[@-~]/g)) {
@@ -1923,9 +1985,18 @@
   document.addEventListener("pointerup", () => { selectionPointerDown = false; copyMessageSelection(); });
   document.addEventListener("pointercancel", () => { selectionPointerDown = false; });
   document.addEventListener("keyup", copyMessageSelection);
+  function showLog(log) {
+    if (!card?._logs || card._logs._raw === log || hasLogSelection(card._logs)) return false;
+    const logs = card._logs, scroller = card._content;
+    const atBottom = logs._raw == null || card._followLogs && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
+    logs._raw = log; renderAnsi(logs, log || "No output yet");
+    card._followLogs = atBottom;
+    if (atBottom) scroller.scrollTop = scroller.scrollHeight;
+    return true;
+  }
   async function refreshContext(useCache = false) {
     if ((!details && menu !== "agent") || queue || settingsOpen || !current || !card || contextRequest?.card === card) return;
-    const id = current, request = { card }; contextRequest = request;
+    const id = current, request = { card }, inputRevision = shellInputRevision; contextRequest = request;
     const ownsContext = () => contextRequest === request && id === current && card === request.card
       && (details || menu === "agent") && !queue && !settingsOpen;
     try {
@@ -1934,15 +2005,10 @@
       contextErrors.delete(id);
       if (actionErrors.get(id) === "Machine is offline") actionErrors.delete(id);
       updateCard();
-      const changedLogs = card._logs && card._logs._raw !== value.log;
+      // A capture requested before the last key was sent can be older than what is shown.
+      const changedLogs = inputRevision === shellInputRevision && card._logs && card._logs._raw !== value.log;
       const before = changedLogs ? host.getBoundingClientRect() : null;
-      if (changedLogs && !hasLogSelection(card._logs)) {
-        const logs = card._logs, scroller = card._content;
-        const atBottom = logs._raw == null || card._followLogs && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
-        logs._raw = value.log; renderAnsi(logs, value.log || "No output yet");
-        card._followLogs = atBottom;
-        if (atBottom) scroller.scrollTop = scroller.scrollHeight;
-      }
+      if (changedLogs) showLog(value.log);
       syncMobileMessages(card, details);
       const agent = host.querySelector(".agent-controls");
       if (agent && agent.dataset.built !== "yes") {

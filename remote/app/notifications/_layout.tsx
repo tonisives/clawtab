@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { Platform, Pressable, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { Stack, useRouter } from "expo-router";
+import { Stack, useNavigation, useRouter } from "expo-router";
 
 import { previousAgentPath } from "../../src/lib/notificationRoutes";
 import { useAuthStore } from "../../src/store/auth";
@@ -9,6 +9,12 @@ import { colors } from "../../src/theme/colors";
 
 export default function NotificationsLayout() {
   const router = useRouter();
+  const navigation = useNavigation();
+  // Close the whole inbox, including pages opened inside it, and return to the screen below.
+  const close = useCallback(() => {
+    if (navigation.canGoBack()) navigation.goBack();
+    else router.dismissTo((Platform.OS === "web" ? previousAgentPath(useAuthStore.getState().userId) : "/(tabs)") as never);
+  }, [navigation, router]);
   const listHeaderOptions = useMemo(() => ({
     title: "Notifications",
     headerStyle: { backgroundColor: colors.bg },
@@ -20,20 +26,20 @@ export default function NotificationsLayout() {
       unstable_headerRightItems: () => [{
         type: "button" as const, label: "Close notifications",
         icon: { type: "sfSymbol" as const, name: "xmark" as const },
-        onPress: () => router.dismissTo("/(tabs)"),
+        onPress: close,
       }],
     } : { headerRight: () => (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Close notifications"
         hitSlop={12}
-        onPress={() => router.dismissTo(Platform.OS === "web" ? previousAgentPath(useAuthStore.getState().userId) : "/(tabs)")}
+        onPress={close}
         style={styles.closeButton}
       >
         <Ionicons name="close" size={22} color={colors.text} />
       </Pressable>
     ) }),
-  }), [router]);
+  }), [close]);
 
   return (
     <Stack

@@ -194,7 +194,14 @@ test("new arrivals open the shared message modal and leave an open conversation 
   render();
   assert.equal(opened.at(-1), "/notifications/message/list?machine=mac-a");
   platform.OS = "ios";
-  pathname = "/process/mac-a::_pct_1";
+  const shown = opened.length;
+  for (const path of ["/process/mac-a::_pct_1", "/job/mac-b::example"]) {
+    pathname = path;
+    records.push(record("mac-b", "native-" + path));
+    render();
+    assert.equal(opened.length, shown, "an open agent stays visible on phones");
+  }
+  pathname = "/";
   records.push(record("mac-b", "native"));
   render();
   assert.equal(opened.at(-1), "/notifications/message/native?machine=mac-b");

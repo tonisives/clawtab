@@ -1,55 +1,38 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { RemoteJob, JobStatus, ClaudeQuestion } from "../types/job";
+import type { MachineCache } from "@clawtab/shared";
 
-const KEY_JOBS = "clawtab_cached_jobs";
-const KEY_STATUSES = "clawtab_cached_statuses";
-const KEY_QUESTIONS = "clawtab_cached_questions";
-const keys = (user: string) => [KEY_JOBS, KEY_STATUSES, KEY_QUESTIONS].map(key => `${key}_${user}`);
+const LEGACY_KEYS = ["clawtab_cached_jobs", "clawtab_cached_statuses", "clawtab_cached_questions"];
+const machinesKey = (user: string) => `clawtab_cached_machines_${user}`;
+const SAVE_DELAY_MS = 2000;
 
-let jobsTimer: ReturnType<typeof setTimeout> | undefined;
-let questionsTimer: ReturnType<typeof setTimeout> | undefined;
+let pending: { user: string; read: () => MachineCache } | null = null;
+let timer: ReturnType<typeof setTimeout> | undefined;
 
-export function saveJobsCache(
-  user: string,
-  jobs: RemoteJob[],
-  statuses: Record<string, JobStatus>,
-) {
-  if (jobsTimer) clearTimeout(jobsTimer);
-  const [jobsKey, statusesKey] = keys(user);
-  jobsTimer = setTimeout(() => {
-    AsyncStorage.multiSet([
-      [jobsKey, JSON.stringify(jobs)],
-      [statusesKey, JSON.stringify(statuses)],
-    ]).catch((e) => console.log("[cache] failed to save jobs:", e));
-  }, 500);
+// Saves the last machine list and its rows, so the next launch can show them while it connects.
+export function saveMachineCache(user: string, read: () => MachineCache) {
+  pending = { user, read };
+  timer ??= setTimeout(flushMachineCache, SAVE_DELAY_MS);
 }
 
-export function saveQuestionsCache(user: string, questions: ClaudeQuestion[]) {
-  if (questionsTimer) clearTimeout(questionsTimer);
-  const [, , questionsKey] = keys(user);
-  questionsTimer = setTimeout(() => {
-    AsyncStorage.setItem(questionsKey, JSON.stringify(questions)).catch((e) =>
-      console.log("[cache] failed to save questions:", e),
-    );
-  }, 500);
+export function flushMachineCache() {
+  const save = pending;
+  cancelMachineCache();
+  if (!save) return;
+  AsyncStorage.setItem(machinesKey(save.user), JSON.stringify(save.read()))
+    .catch((e) => console.log("[cache] failed to save machines:", e));
 }
 
-export async function loadCache(user: string): Promise<{
-  jobs: RemoteJob[];
-  statuses: Record<string, JobStatus>;
-  questions: ClaudeQuestion[];
-} | null> {
+export function cancelMachineCache() {
+  if (timer) clearTimeout(timer);
+  timer = undefined;
+  pending = null;
+}
+
+export async function loadMachineCache(user: string): Promise<MachineCache | null> {
   try {
-    const results = await AsyncStorage.multiGet(keys(user));
-    const rawJobs = results[0][1];
-    const rawStatuses = results[1][1];
-    const rawQuestions = results[2][1];
-    if (!rawJobs) return null;
-    return {
-      jobs: JSON.parse(rawJobs),
-      statuses: rawStatuses ? JSON.parse(rawStatuses) : {},
-      questions: rawQuestions ? JSON.parse(rawQuestions) : [],
-    };
+    const raw = await AsyncStorage.getItem(machinesKey(user));
+    const cached = raw ? JSON.parse(raw) : null;
+    return Array.isArray(cached?.machines) ? cached : null;
   } catch (e) {
     console.log("[cache] failed to load:", e);
     return null;
@@ -57,12 +40,9 @@ export async function loadCache(user: string): Promise<{
 }
 
 export async function clearCache(user?: string | null) {
-  if (jobsTimer) clearTimeout(jobsTimer);
-  if (questionsTimer) clearTimeout(questionsTimer);
-  jobsTimer = undefined;
-  questionsTimer = undefined;
+  cancelMachineCache();
   try {
-    await AsyncStorage.multiRemove([KEY_JOBS, KEY_STATUSES, KEY_QUESTIONS, ...(user ? keys(user) : [])]);
+    await AsyncStorage.multiRemove([...LEGACY_KEYS, ...(user ? [machinesKey(user), ...LEGACY_KEYS.map((key) => `${key}_${user}`)] : [])]);
   } catch (e) {
     console.log("[cache] failed to clear:", e);
   }

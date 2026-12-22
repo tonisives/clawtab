@@ -104,11 +104,8 @@ export function JobDetailPane({ jobName, onClose, embedded = false }: JobDetailP
   const handleToggleAutoYes = useCallback(() => {
     if (!autoYesPaneId) return
     toggleAutoYes(autoYesPaneId, jobQuestion?.matched_job ?? jobQuestion?.cwd.replace(/^\/Users\/[^/]+/, "~") ?? slug, () => {
-      let yesOpt = jobQuestion ? findYesOption(jobQuestion) : undefined
-      let send = getWsSend()
-      if (!yesOpt || !send) return
-      send({ type: "send_input", id: nextId(), name: slug, text: yesOpt })
-      if (jobQuestion) setTimeout(() => answerQuestion(jobQuestion.question_id), 1500)
+      // The machine answers the open question itself once auto-yes is on.
+      if (jobQuestion && findYesOption(jobQuestion)) setTimeout(() => answerQuestion(jobQuestion.question_id), 1500)
     })
   }, [autoYesPaneId, jobQuestion, answerQuestion, slug])
 

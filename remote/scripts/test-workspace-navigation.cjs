@@ -8,7 +8,7 @@ const ts = require("typescript");
 const elements = node => Array.isArray(node) ? node.flatMap(elements)
   : node && typeof node === "object" ? [node, ...elements(node.props?.children)] : [];
 
-function fixture(file, pathname, platform = "web", storage = new Map()) {
+function fixture(file, pathname, platform = "web", storage = new Map(), history = false) {
   const sessionStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) };
   const routes = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(__dirname, "../src/lib/notificationRoutes.ts"), "utf8"),
@@ -16,10 +16,10 @@ function fixture(file, pathname, platform = "web", storage = new Map()) {
   const destinations = [];
   const jsx = (type, props) => ({ type, props });
   const dependencies = {
-    react: { useMemo: fn => fn() },
+    react: { useMemo: fn => fn(), useCallback: fn => fn },
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "react-native": { Platform: { OS: platform }, Pressable: "Pressable", Text: "Text", View: "View", StyleSheet: { create: value => value } },
-    "expo-router": { usePathname: () => pathname, useRouter: () => ({ push: target => destinations.push(target), dismissTo: target => destinations.push(target) }), Stack: Object.assign("Stack", { Screen: "Screen" }) },
+    "expo-router": { usePathname: () => pathname, useNavigation: () => ({ canGoBack: () => history, goBack: () => destinations.push("back") }), useRouter: () => ({ push: target => destinations.push(target), dismissTo: target => destinations.push(target) }), Stack: Object.assign("Stack", { Screen: "Screen" }) },
     "@clawtab/shared": { colors: {} },
     "../../src/theme/colors": { colors: {} },
     "../../src/store/auth": { useAuthStore: { getState: () => ({ userId: "one" }) } },
@@ -48,6 +48,14 @@ for (const platform of ["web", "ios"]) {
     assert.deepEqual(app.destinations, ["/(tabs)"]);
   });
 }
+
+for (const platform of ["web", "ios"]) test(`${platform} notification X returns to the agent it was opened over`, () => {
+  const app = fixture("app/notifications/_layout.tsx", "/notifications/message/123", platform, new Map(), true);
+  const options = elements(app.exports.default()).find(node => node.props?.name === "message/[id]").props.options;
+  if (platform === "ios") options.unstable_headerRightItems()[0].onPress();
+  else options.headerRight().props.onPress();
+  assert.deepEqual(app.destinations, ["back"]);
+});
 
 test("web notification X restores the previous job or process after reloading the inbox", () => {
   const storage = new Map();

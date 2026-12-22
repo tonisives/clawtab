@@ -80,8 +80,8 @@ button.auto-yes-button{width:100%;min-height:44px;padding:8px 16px;border-radius
 .native-mobile.shell-only.shell-answers.details-open>.card{padding-bottom:calc(12px + var(--message-safe-bottom,env(safe-area-inset-bottom,0px)))}
 .phone-landscape .native-mobile.shell-only.shell-answers.details-open>.card{padding-bottom:var(--message-safe-bottom,env(safe-area-inset-bottom,0px))}
 .native-mobile .answer-row{flex-shrink:0}
-.native-mobile .answer-row .actions{display:flex;flex:1;width:100%;overflow:visible;gap:8px}
-.native-mobile .answer-row .actions button{flex:1 1 0;min-width:0;max-width:none;white-space:normal;overflow-wrap:anywhere}
+.native-mobile .answer-row .actions{display:flex;flex:1;flex-wrap:wrap;width:100%;overflow:visible;gap:8px}
+.native-mobile .answer-row .actions button{flex:1 1 auto;min-width:0;max-width:100%;line-height:20px;white-space:normal;overflow-wrap:break-word}
 .native-mobile .answer-auto-yes{flex-shrink:0}
 .native-mobile .reply,.native-mobile .notice:not(:empty){padding-bottom:16px}
 .demo-surface .social-footer .social-decisions{justify-content:center}

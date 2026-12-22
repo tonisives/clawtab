@@ -739,8 +739,7 @@ impl Service {
                 return Ok(json!({"log":log,"source":{"pane_id":pane_id}}));
             }
             NfnCommand::PaneInput { pane_id, text } => {
-                crate::terminal_backend::send_literal_to_pane(&pane_id, &text)?;
-                return Ok(json!({"sent":true}));
+                return send_shell_input(&pane_id, &text).await;
             }
             NfnCommand::ShellInput { id, text } => {
                 let record = self.store.get(&id)?;
@@ -751,8 +750,7 @@ impl Service {
                     .pane_id
                     .as_deref()
                     .ok_or("Message has no shell")?;
-                crate::terminal_backend::send_literal_to_pane(pane, &text)?;
-                return Ok(json!({"sent": true}));
+                return send_shell_input(pane, &text).await;
             }
             NfnCommand::Platform { state } => {
                 *self.platform.lock() = state;
@@ -1680,6 +1678,8 @@ impl Service {
                     ),
                     None => Err("This prompt option has changed".into()),
                 }
+            } else if claude_digit_choice(&record, &action.value) {
+                crate::terminal_backend::send_literal_to_pane(pane, &action.value)
             } else {
                 crate::terminal_backend::send_keys_to_tui_pane(pane, &action.value)
             }
@@ -1790,6 +1790,30 @@ impl Service {
             json!({"type":"context","id":id,"source":source,"log":log,"auto_yes":auto_yes,"models":models,"plugins":plugins}),
         )
     }
+}
+
+/// Claude acts on the digit itself. A following Enter would answer its next
+/// prompt, or undo the checkbox that the digit just changed.
+fn claude_digit_choice(record: &NfnRecord, value: &str) -> bool {
+    record.request.source.provider.as_deref() == Some("claude")
+        && matches!(value.as_bytes(), [digit] if digit.is_ascii_digit())
+}
+
+/// Send input and return the screen once the program has reacted to it. Remote
+/// shells can then show a key press without asking for the output separately.
+async fn send_shell_input(pane: &str, text: &str) -> Result<Value, String> {
+    let capture = || crate::terminal_backend::capture_pane_recent_ansi(pane, 200).ok();
+    let before = capture();
+    crate::terminal_backend::send_literal_to_pane(pane, text)?;
+    let mut log = None;
+    for _ in 0..8 {
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+        log = capture();
+        if log != before {
+            break;
+        }
+    }
+    Ok(json!({"sent": true, "log": log}))
 }
 
 fn resumable_notice(record: &NfnRecord) -> bool {
@@ -2783,6 +2807,17 @@ fn reply_targets_agent(record: &NfnRecord, action_id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_claude_digit_choices_are_sent_without_enter() {
+        let mut record = pending_permission();
+        record.request.source.provider = Some("claude".into());
+        assert!(claude_digit_choice(&record, "2"));
+        assert!(!claude_digit_choice(&record, "12"));
+        assert!(!claude_digit_choice(&record, "y"));
+        record.request.source.provider = Some("codex".into());
+        assert!(!claude_digit_choice(&record, "2"));
+    }
 
     #[test]
     fn message_pane_requires_the_foreground_terminal_and_active_pane() {

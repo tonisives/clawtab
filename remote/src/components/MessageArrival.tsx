@@ -21,7 +21,8 @@ export function MessageArrival({ userId }: { userId: string }) {
   useEffect(() => {
     const arrival = arrivals.observe(records, snapshots);
     if (!arrival || viewingMessages) return;
-    if (Platform.OS === "web" && (isAgentPath(pathname) || useMessageStore.getState().splitViewBlocksArrival)) return;
+    // An open agent already shows its own prompts. Do not cover it.
+    if (isAgentPath(pathname) || useMessageStore.getState().splitViewBlocksArrival) return;
     router.push(messagePath({ machine: arrival.machine_id, id: arrival.id }) as never);
   }, [records, snapshots, arrivals, viewingMessages, pathname, router]);
   return null;

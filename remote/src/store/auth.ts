@@ -37,30 +37,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   init: async () => {
     try {
-      let { accessToken, userId } = await api.getStoredTokens()
+      const { accessToken, userId } = await api.getStoredTokens()
       if (accessToken && userId) {
-        if (api.isTokenExpiringSoon(accessToken)) {
-          try {
-            let refreshed = await api.refreshToken()
-            accessToken = refreshed.access_token
-          } catch (error) {
-            if (!api.isInvalidRefreshError(error)) {
-              set({ isAuthenticated: true, userId, email: emailFromToken(accessToken), loading: false })
-              return
-            }
-            const current = await api.getStoredTokens()
-            if (current.accessToken && current.userId && (current.accessToken !== accessToken || current.userId !== userId)) {
-              await get().init()
-              return
-            }
-            await api.clearTokens()
-            await clearCache(userId)
-            terminalCache.clear(); clearMessageShellCache()
-            set({ isAuthenticated: false, userId: null, email: null, loading: false })
-            return
-          }
-        }
+        // Open the app with the saved session. A rejected refresh signs out
+        // through onSessionExpired below; other failures retry on connect.
         set({ isAuthenticated: true, userId, email: emailFromToken(accessToken), loading: false })
+        if (api.isTokenExpiringSoon(accessToken)) {
+          void api.refreshToken().catch(async (error) => {
+            if (!api.isInvalidRefreshError(error)) return
+            const current = await api.getStoredTokens()
+            if (current.accessToken && current.userId && current.userId !== get().userId) await get().init()
+          }).catch(() => {})
+        }
       } else {
         const previousUser = get().userId
         set({ isAuthenticated: false, userId: null, email: null, loading: false })

@@ -27,6 +27,14 @@ test('connected hosts show loading until jobs arrive, including an empty snapsho
   assert.equal(loaded.demo, false);
   assert.equal(loaded.loading, null);
 });
+test('saved rows stay visible while connecting, but not for a signed-out or unsubscribed account', () => {
+  const rows = { authenticated: true, hasRows: true };
+  assert.equal(state(rows).loading, null);
+  assert.equal(state(rows).demo, false);
+  assert.equal(state({ ...rows, connected: true, hostOnline: true }).loading, null);
+  assert.equal(state({ ...rows, error: 'Relay subscription required' }).demo, true);
+  assert.equal(state({ ...rows, authenticated: false }).demo, true);
+});
 test('a relay without online hosts offers the real machine list rather than sample data', () => {
   const view = state({ authenticated: true, connected: true });
   assert.equal(view.demo, false);

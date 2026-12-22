@@ -159,7 +159,7 @@ test('planning forms stay visible through Auto Yes toggles and host snapshots', 
   assert.deepEqual(Array.from(state.store.getState().questions, q => q.question_id), ['planning']);
 });
 
-for (const method of ['hydrateQuestionsFromCache', 'injectFromNotification', 'hydrateFromHistory']) {
+for (const method of ['injectFromNotification', 'hydrateFromHistory']) {
   test(`planning forms survive ${method} with Auto Yes enabled`, () => {
     const state = load(['%12']);
     const questions = [question('approval'), question('planning', true)];

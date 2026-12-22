@@ -9,7 +9,7 @@ import { jobListState } from "../../../src/lib/jobListState"
 import { useAuthStore } from "../../../src/store/auth"
 import { DemoJobList } from "../../../src/components/DemoJobList"
 import { machineOnboardingChrome, machineOnboardingContent, machineManagementContent } from "../../../src/components/MachineSetup";
-import { useMachines, useHiddenGroups, machineHostRequest, machineRequest, machineState, scopedMessage, matchesSavedGroup, savedGroupKey, newOperationId, saveAccountPreferences } from "@clawtab/shared";
+import { useMachines, useHiddenGroups, reconnectMachines, machineHostRequest, machineRequest, machineState, scopedMessage, matchesSavedGroup, savedGroupKey, newOperationId, saveAccountPreferences } from "@clawtab/shared";
 import { machineApi } from "../../../src/api/client";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageStore } from "../../../src/store/messages"
@@ -848,13 +848,13 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
     })
   }, [visibleDetectedProcesses, selectedProcess, processesLoaded, split.cleanStaleLeaves])
 
-  let viewState = jobListState({ authenticated, authLoading, connected: connected || machines.connected, hostOnline, loaded, error: machines.error })
+  let viewState = jobListState({ authenticated, authLoading, connected: connected || machines.connected, hostOnline, loaded, hasRows: jobs.length > 0 || visibleDetectedProcesses.length > 0, error: machines.error })
   let demoMode = viewState.demo
   let needsWorkspace = machines.connected && !!machines.connectionId && machines.machines.length === 0 && !hostOnline
   const webSplit = Platform.OS === "web" && isSplitView
   const activeContent = focusedPaneContent(split.tree, split.focusedLeafId) ?? currentContent
   // Split panes change without an Expo route change.
-  const blockArrival = webSplit && screenFocused && (sidebarSection === "notifications"
+  const blockArrival = isSplitView && screenFocused && (sidebarSection === "notifications"
     || (sidebarSection === "jobs" && !!activeContent && activeContent.kind !== "agent"))
   useLayoutEffect(() => {
     if (!blockArrival) return
@@ -898,6 +898,11 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
 
   const bannerContent = (
     <>
+      {authenticated && !demoMode && !connected && !!machines.error && (
+        <Pressable accessibilityRole="button" onPress={reconnectMachines} style={[styles.banner, styles.bannerWarn]}>
+          <Text style={styles.bannerText}>Can't reach the relay. Tap to retry.</Text>
+        </Pressable>
+      )}
       {connected && !hostOnline && realJobs.length > 0 && (
         <View style={[styles.banner, styles.bannerWarn]}>
           <Text style={styles.bannerText}>No machines connected</Text>

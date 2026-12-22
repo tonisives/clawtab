@@ -172,11 +172,8 @@ export function ProcessDetailPane({ paneId, onClose, embedded = false }: Process
   const handleToggleAutoYes = useCallback(() => {
     if (!paneId) return
     toggleAutoYes(paneId, displayName, () => {
-      let yesOpt = paneQuestion ? findYesOption(paneQuestion) : undefined
-      let send = getWsSend()
-      if (!yesOpt || !send) return
-      send({ type: "send_detected_process_input", id: nextId(), pane_id: paneId, text: yesOpt })
-      if (paneQuestion) setTimeout(() => answerQuestion(paneQuestion.question_id), 1500)
+      // The machine answers the open question itself once auto-yes is on.
+      if (paneQuestion && findYesOption(paneQuestion)) setTimeout(() => answerQuestion(paneQuestion.question_id), 1500)
     })
   }, [paneId, displayName, paneQuestion, answerQuestion])
 
@@ -291,6 +288,8 @@ export function ProcessDetailPane({ paneId, onClose, embedded = false }: Process
         expandOutput
         hideInfoPanels={landscapeHeader.isLandscape}
         options={paneQuestion?.options}
+        autoYesActive={autoYesActive}
+        onToggleAutoYes={handleToggleAutoYes}
         renderTerminal={isAlive ? renderTerminal : undefined}
         hideMessageInput={isAlive}
         agentAlert={activeProcess?._agent_alert}

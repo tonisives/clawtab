@@ -3,7 +3,7 @@ import { completeBrowserAuth } from "../src/lib/completeBrowserAuth";
 import { useIapRecovery } from "../src/hooks/useIap";
 import { trackFunnel } from "../src/lib/funnel";
 import { initializeWebAnalytics } from "../src/lib/analytics";
-import { MachineOnboardingProvider } from "@clawtab/shared";
+import { MachineOnboardingProvider, hydrateMachines } from "@clawtab/shared";
 import { machineOnboardingChrome, machineOnboardingContent, machineManagementContent } from "../src/components/MachineSetup";
 import { useEffect, useRef, useState } from "react";
 import * as SplashScreen from "expo-splash-screen";
@@ -16,7 +16,7 @@ import { useAuthStore } from "../src/store/auth";
 import { useWebSocket } from "../src/hooks/useWebSocket";
 import { useJobsStore } from "../src/store/jobs";
 import { useNotificationStore } from "../src/store/notifications";
-import { loadCache } from "../src/lib/jobCache";
+import { loadMachineCache } from "../src/lib/jobCache";
 import { loadPendingAnswers } from "../src/lib/pendingAnswers";
 import { handleColdStartAnswer, useNotifications } from "../src/hooks/useNotifications";
 import { MessageArrival } from "../src/components/MessageArrival";
@@ -126,15 +126,8 @@ function WebSocketProvider({ children, userId }: { children: React.ReactNode; us
     useNotificationStore.getState().reset();
 
     let active = true;
-    loadCache(userId).then((cached) => {
-      if (!active) return;
-      if (cached) {
-        useJobsStore.getState().hydrateFromCache(cached.jobs, cached.statuses);
-        if (cached.questions.length > 0) {
-          useJobsStore.getState().setQuestionPanes(cached.questions.map((question) => question.pane_id));
-          useNotificationStore.getState().hydrateQuestionsFromCache(cached.questions);
-        }
-      }
+    void loadMachineCache(userId).then((cached) => {
+      if (active && cached) hydrateMachines(cached);
     });
     loadPendingAnswers();
     return () => { active = false; };

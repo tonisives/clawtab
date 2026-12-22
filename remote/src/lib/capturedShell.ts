@@ -1,4 +1,4 @@
-import { machineHostRequest, machineRequest, machineState, splitResource } from "@clawtab/shared";
+import { machineHostRequest, machineReady, machineRequest, machineState, splitResource } from "@clawtab/shared";
 import { cacheMessageShell, getMessageShell } from "./cacheMessageShell";
 
 // The same capture and literal input operations used by notification shells.
@@ -8,6 +8,7 @@ export function capturedShellCommand(paneId: string) {
     if (command.op === "read") return {};
     const resource = splitResource(paneId);
     if (!resource) throw new Error("This shell's machine is missing");
+    if (machineState().reconnecting) await machineReady();
     if (!machineState().machines.find(machine => machine.id === resource.machine)?.capabilities.includes("messages_v1")) {
       if (command.op === "context") {
         const process = machineState().snapshots[resource.machine]?.detected_processes?.processes?.find((process: { pane_id: string }) => process.pane_id === resource.id);
@@ -33,7 +34,7 @@ export function capturedShellCommand(paneId: string) {
         pane_id: resource.id,
         ...(command.op === "shell_input" ? { text: String(command.text ?? "") } : {}),
       } });
-      if (command.op === "context") cacheMessageShell({ log: value.log, source: { pane_id: paneId } });
+      if (typeof value.log === "string") cacheMessageShell({ log: value.log, source: { pane_id: paneId } });
       return value;
     }
     throw new Error("Unsupported shell operation");

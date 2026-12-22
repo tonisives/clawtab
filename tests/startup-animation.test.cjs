@@ -46,10 +46,10 @@ for (const native of [false, true]) test(`slash completes once and releases the 
   const view = render(true, false, native);
   assert.equal(view.messages.length, 0);
   view.step(0);
-  view.step(100);
+  view.step(180);
   const cuts = view.nodes.filter(n => 'data-cut' in n.attributes).map(n => parseFloat(n.attributes['stroke-dasharray']));
   assert.ok(cuts[0] > cuts[1] && cuts[1] > cuts[2], 'the three cuts enter in order');
-  view.step(1600);
+  view.step(850);
   assert.equal(view.scheduled, false);
   assert.deepEqual(view.messages, ['{"clawArrival":"complete"}']);
   assert.ok(view.nodes.filter(n => 'data-cut' in n.attributes).every(n => n.attributes['stroke-dasharray'] === '1 2'));

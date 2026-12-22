@@ -1,4 +1,4 @@
-import { claudeChoiceSender } from "../../src/hooks/useQuestionTransport";
+import { choiceSender } from "../../src/hooks/useQuestionTransport";
 import { WorkspaceBreadcrumbs } from "../../src/components/WorkspaceBreadcrumbs";
 import { ShellSurface } from "../../src/components/ShellSurface";
 import { toggleAutoYes } from "../../src/lib/autoYes"
@@ -148,11 +148,8 @@ let ProcessDetailContent = ({ pane_id, preserveTerminal, fromSplit, landscapeHan
   const handleToggleAutoYes = useCallback(() => {
     if (!pane_id) return
     toggleAutoYes(pane_id, displayName, () => {
-      let yesOpt = paneQuestion ? findYesOption(paneQuestion) : undefined
-      let send = getWsSend()
-      if (!yesOpt || !send) return
-      send({ type: "send_detected_process_input", id: nextId(), pane_id, text: yesOpt })
-      if (paneQuestion) setTimeout(() => answerQuestion(paneQuestion.question_id), 1500)
+      // The machine answers the open question itself once auto-yes is on.
+      if (paneQuestion && findYesOption(paneQuestion)) setTimeout(() => answerQuestion(paneQuestion.question_id), 1500)
     })
   }, [pane_id, displayName, paneQuestion, answerQuestion])
 
@@ -275,7 +272,9 @@ let ProcessDetailContent = ({ pane_id, preserveTerminal, fromSplit, landscapeHan
       {(isAlive || paneQuestion) && (
         <OptionButtons
           options={options}
-          onSend={claudeChoiceSender(paneQuestion, activeProcess?.provider ?? headerKind) ?? handleSend}
+          onSend={choiceSender(paneQuestion, activeProcess?.provider ?? headerKind) ?? handleSend}
+          autoYesActive={autoYesActive}
+          onToggleAutoYes={handleToggleAutoYes}
           bottomInset={insets.bottom}
         />
       )}

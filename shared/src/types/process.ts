@@ -114,6 +114,8 @@ export interface DetectedProcess {
   session_started_at: string | null;
   token_count?: number | null;
   _transient_state?: "starting" | "stopping";
+  /** Row restored from the previous launch, until the host reports its agents. */
+  _cached?: boolean;
   /** Timestamp (ms) when log_lines last changed, set client-side */
   _last_log_change?: number;
   /** Timestamp (ms) when the latest human query was observed. */
