@@ -533,6 +533,7 @@ test('saved machines leave terminal output out', async (t) => {
   let { client, sockets } = load();
   let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
   await new Promise(setImmediate); sockets[0].onopen(); sockets[0].receive(roster('first'));
-  sockets[0].receive({ machine_id: a, message: { type: 'detected_processes', processes: [{ pane_id: '%1', log_lines: 'private output' }] } });
+  sockets[0].receive({ type: 'machine_event', machine_id: a, message: { type: 'detected_processes', processes: [{ pane_id: '%1', log_lines: 'private output' }] } });
+  assert.equal(client.machineCache().snapshots[a].detected_processes.processes[0].pane_id, '%1');
   assert.equal(JSON.stringify(client.machineCache()).includes('private output'), false);
 });
