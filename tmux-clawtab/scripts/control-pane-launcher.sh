@@ -6,16 +6,7 @@ CURRENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 run_control_pane() {
     local target_pane="$1"
-    local control_pane="${TMUX_PANE:-}"
     local pane_file
-
-    if [ -z "$control_pane" ]; then
-        exit 1
-    fi
-
-    tmux set-option -p -t "$control_pane" remain-on-exit off
-    tmux set-option -p -t "$control_pane" @clawtab-control-for "$target_pane"
-    tmux select-pane -t "$control_pane" -T "ClawTab $target_pane"
 
     pane_file=$(mktemp /tmp/clawtab-pane-XXXXXX)
     trap 'rm -f "$pane_file"' EXIT
@@ -31,14 +22,30 @@ fi
 PANE_ID="$1"
 [[ "$PANE_ID" != %* ]] && PANE_ID="%$PANE_ID"
 
+# Print the pane's state on the first line, then every pane with the agent pane
+# it controls. Each tmux call delays the menu, so ask for everything at once.
+query_pane() {
+    tmux display-message -t "$1" -p \
+        '#{?pane_id,#{pane_id},-} #{?@clawtab-control-for,#{@clawtab-control-for},-} #{?@clawtab-menu-size,#{@clawtab-menu-size},95} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_current_path}' \
+        \; list-panes -a -F '#{pane_id} #{@clawtab-control-for}' 2>/dev/null
+}
+
+read_pane_state() {
+    PANE_STATE=$(query_pane "$PANE_ID")
+    read -r FOUND_PANE OWNER_PANE MENU_SIZE PANE_X PANE_Y PANE_WIDTH PANE_HEIGHT PANE_PATH \
+        <<< "${PANE_STATE%%$'\n'*}"
+}
+
+read_pane_state
+
 # Invoking the menu while its floating pane is focused should resolve back to
 # the agent pane instead of nesting another floating pane.
-OWNER_PANE=$(tmux show-option -pqv -t "$PANE_ID" @clawtab-control-for 2>/dev/null || true)
-if [ -n "$OWNER_PANE" ]; then
+if [[ "$OWNER_PANE" == %* ]]; then
     PANE_ID="$OWNER_PANE"
+    read_pane_state
 fi
 
-if ! tmux display-message -t "$PANE_ID" -p '#{pane_id}' >/dev/null 2>&1; then
+if [ "$FOUND_PANE" != "$PANE_ID" ]; then
     tmux display-message "clawtab: pane $PANE_ID no longer exists"
     exit 1
 fi
@@ -49,25 +56,13 @@ while read -r existing_pane owner_pane; do
         tmux kill-pane -t "$existing_pane"
         exit 0
     fi
-done < <(tmux list-panes -a -F '#{pane_id} #{@clawtab-control-for}')
+done <<< "${PANE_STATE#*$'\n'}"
 
-PANE_GEOMETRY=$(tmux display-message -t "$PANE_ID" -p \
-    '#{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_current_path}')
-read -r PANE_X PANE_Y PANE_WIDTH PANE_HEIGHT PANE_PATH <<< "$PANE_GEOMETRY"
-
-MENU_SIZE=$(tmux show-option -gqv @clawtab-menu-size)
-: "${MENU_SIZE:=95}"
 if ! [[ "$MENU_SIZE" =~ ^[0-9]+$ ]] || [ "$MENU_SIZE" -lt 40 ] || [ "$MENU_SIZE" -gt 100 ]; then
     MENU_SIZE=95
 fi
 
 printf -v CONTROL_COMMAND '%q --run %q' "$CURRENT_DIR/control-pane-launcher.sh" "$PANE_ID"
-
-# Native floating panes were added with the new-pane command. Fall back to the
-# original popup on older tmux versions rather than changing the tiled layout.
-if ! tmux list-commands | grep -q '^new-pane '; then
-    exec "$CURRENT_DIR/popup-menu-launcher.sh" "$PANE_ID"
-fi
 
 CONTROL_WIDTH=$((PANE_WIDTH * MENU_SIZE / 100))
 CONTROL_HEIGHT=$((PANE_HEIGHT * MENU_SIZE / 100))
@@ -77,18 +72,22 @@ CONTROL_HEIGHT=$((PANE_HEIGHT * MENU_SIZE / 100))
 CONTROL_X=$((PANE_X + (PANE_WIDTH - CONTROL_WIDTH) / 2))
 CONTROL_Y=$((PANE_Y + (PANE_HEIGHT - CONTROL_HEIGHT) / 2))
 
+# The new pane becomes current for the chained commands. Tag it right away so a
+# second invocation closes it even while its TUI is still starting.
 NEW_PANE=$(tmux new-pane -t "$PANE_ID" -c "$PANE_PATH" \
     -x "$CONTROL_WIDTH" -y "$CONTROL_HEIGHT" \
     -X "$CONTROL_X" -Y "$CONTROL_Y" \
-    -P -F '#{pane_id}' "$CONTROL_COMMAND")
+    -P -F '#{pane_id}' "$CONTROL_COMMAND" \
+    \; set-option -p @clawtab-control-for "$PANE_ID" \
+    \; set-option -p remain-on-exit off \
+    \; select-pane -T "ClawTab $PANE_ID" 2>/dev/null)
 
 if [ -z "$NEW_PANE" ]; then
+    # Native floating panes were added with the new-pane command. Fall back to the
+    # original popup on older tmux versions rather than changing the tiled layout.
+    if ! tmux list-commands | grep -q '^new-pane '; then
+        exec "$CURRENT_DIR/popup-menu-launcher.sh" "$PANE_ID"
+    fi
     tmux display-message "clawtab: failed to create floating menu for $PANE_ID"
     exit 1
 fi
-
-# Tag immediately so a second invocation reuses this floating pane even while
-# its TUI is still starting.
-tmux set-option -p -t "$NEW_PANE" @clawtab-control-for "$PANE_ID"
-tmux set-option -p -t "$NEW_PANE" remain-on-exit off
-tmux select-pane -t "$NEW_PANE"

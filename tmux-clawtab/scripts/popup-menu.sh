@@ -457,8 +457,7 @@ HOOK_PROMPTED=0
 
 relative_time() {
     local epoch=$1
-    local now
-    now=$(date +%s)
+    local now="${EPOCHSECONDS:-$(date +%s)}"
     local diff=$((now - epoch))
     if [ $diff -lt 60 ]; then
         echo "just now"
@@ -479,7 +478,7 @@ relative_time() {
 
 load_session_info() {
     local session_file="${1:-}"
-    local raw=""
+    local line value epoch="" in_query=0
 
     SESSION_ID=""
     SESSION_PROVIDER=""
@@ -493,23 +492,24 @@ load_session_info() {
     SESSION_ALERT=""
 
     if [ -n "$session_file" ] && [ -f "$session_file" ]; then
-        raw=$(<"$session_file")
-    fi
-    if [ -n "$raw" ]; then
-        SESSION_ALERT=$(echo "$raw" | grep '^alert=' | cut -d= -f2-)
-        SESSION_ID=$(echo "$raw" | grep '^session_id=' | cut -d= -f2-)
-        SESSION_PROVIDER=$(echo "$raw" | grep '^provider=' | cut -d= -f2-)
-        SESSION_MODEL=$(printf '%s\n' "$raw" | sed -n 's/^model_id=//p' | tr -d '[:cntrl:]')
-        SESSION_EFFORT=$(printf '%s\n' "$raw" | sed -n 's/^agent_effort=//p' | tr -d '[:cntrl:]')
-        SESSION_STARTED_AT=$(echo "$raw" | grep '^started_at=' | cut -d= -f2-)
-        SESSION_DISPLAY_NAME=$(echo "$raw" | grep '^display_name=' | cut -d= -f2-)
-        SESSION_FIRST_QUERY=$(echo "$raw" | grep '^first_query=' | cut -d= -f2-)
-        SESSION_LAST_QUERY=$(echo "$raw" | grep '^last_query=' | cut -d= -f2-)
-        local epoch
-        epoch=$(echo "$raw" | grep '^started_epoch=' | cut -d= -f2-)
-        if [ -n "$epoch" ]; then
-            SESSION_RELATIVE_TIME=$(relative_time "$epoch")
-        fi
+        while IFS= read -r line || [ -n "$line" ]; do
+            # Queries come last and can span lines that look like other fields.
+            [ "$in_query" -eq 0 ] || [[ "$line" == last_query=* ]] || continue
+            value="${line#*=}"
+            case "$line" in
+                alert=*) SESSION_ALERT="$value" ;;
+                session_id=*) SESSION_ID="$value" ;;
+                provider=*) SESSION_PROVIDER="$value" ;;
+                model_id=*) SESSION_MODEL="${value//[[:cntrl:]]/}" ;;
+                agent_effort=*) SESSION_EFFORT="${value//[[:cntrl:]]/}" ;;
+                started_at=*) SESSION_STARTED_AT="$value" ;;
+                started_epoch=*) epoch="$value" ;;
+                display_name=*) SESSION_DISPLAY_NAME="$value" ;;
+                first_query=*) SESSION_FIRST_QUERY="$value"; in_query=1 ;;
+                last_query=*) SESSION_LAST_QUERY="$value"; in_query=1 ;;
+            esac
+        done < "$session_file"
+        [ -z "$epoch" ] || SESSION_RELATIVE_TIME=$(relative_time "$epoch")
     fi
 
     case "$SESSION_PROVIDER" in
@@ -748,7 +748,6 @@ start_usage_load() {
 
     USAGE_FILE=$(mktemp /tmp/clawtab-usage-XXXXXX)
     USAGE_DONE_FILE="${USAGE_FILE}.done"
-    rm -f "$USAGE_FILE" "$USAGE_DONE_FILE"
     (
         cwt usage "$USAGE_PROVIDER" > "$USAGE_FILE" 2>/dev/null
         : > "$USAGE_DONE_FILE"
@@ -909,13 +908,12 @@ cache_usage_snapshot() {
 }
 
 start_data_load() {
-    DATA_PANE_COMMAND_FILE=$(mktemp /tmp/clawtab-data-pane-command-XXXXXX)
-    DATA_SKILLS_FILE=$(mktemp /tmp/clawtab-data-skills-XXXXXX)
-    DATA_SECRETS_FILE=$(mktemp /tmp/clawtab-data-secrets-XXXXXX)
-    DATA_SESSION_FILE=$(mktemp /tmp/clawtab-data-session-XXXXXX)
-    DATA_SESSION_DONE_FILE=$(mktemp /tmp/clawtab-data-session-done-XXXXXX)
-    DATA_DONE_FILE=$(mktemp /tmp/clawtab-data-done-XXXXXX)
-    rm -f "$DATA_SESSION_DONE_FILE" "$DATA_DONE_FILE"
+    DATA_PANE_COMMAND_FILE=$(mktemp /tmp/clawtab-data-XXXXXX)
+    DATA_SKILLS_FILE="$DATA_PANE_COMMAND_FILE.skills"
+    DATA_SECRETS_FILE="$DATA_PANE_COMMAND_FILE.secrets"
+    DATA_SESSION_FILE="$DATA_PANE_COMMAND_FILE.session"
+    DATA_SESSION_DONE_FILE="$DATA_PANE_COMMAND_FILE.session-done"
+    DATA_DONE_FILE="$DATA_PANE_COMMAND_FILE.done"
 
     (
         (
@@ -1242,7 +1240,8 @@ maybe_prompt_hook_install() {
 
 # Draw shortcuts (Home) tab
 draw_shortcuts() {
-    local current row
+    local pane_options row
+    pane_options=$'\n'"$(tmux show-options -pt "$PANE_ID" 2>/dev/null)"$'\n'
 
     draw_empty_row 2
     row=3
@@ -1279,16 +1278,14 @@ draw_shortcuts() {
 
         # Add status info
         if [ $i -eq 1 ]; then
-            current=$(tmux show-option -pqvt "$PANE_ID" @clawtab-auto-yes)
-            if [ "$current" = "1" ]; then
+            if [[ "$pane_options" == *$'\n@clawtab-auto-yes 1\n'* ]]; then
                 printf " ${C_CHECK_ON}ON${C_RESET}" >&3
             else
                 printf " ${C_DIM}OFF${C_RESET}" >&3
             fi
         fi
         if [ $i -eq 2 ]; then
-            current=$(tmux show-option -pqvt "$PANE_ID" @clawtab-pinned)
-            if [ "$current" = "1" ]; then
+            if [[ "$pane_options" == *$'\n@clawtab-pinned 1\n'* ]]; then
                 printf " ${C_CHECK_ON}ON${C_RESET}" >&3
             else
                 printf " ${C_DIM}OFF${C_RESET}" >&3
@@ -1727,6 +1724,11 @@ agent_value_is_blank() {
     [ -z "${value//[[:space:]]/}" ]
 }
 
+# Keys are read unbuffered and without echo, so quick typing neither shows up on
+# the menu nor waits for Enter. FD 3 is the terminal.
+tty_key_input() { stty -echo -icanon <&3 2>/dev/null || true; }
+tty_line_input() { stty echo icanon <&3 2>/dev/null || true; }
+
 agent_parameter_prompt() {
     local title="$1"
     local description="$2"
@@ -1786,6 +1788,7 @@ collect_agent_parameter() {
     case "$kind" in
         string)
             agent_parameter_prompt "$title" "$description" "$placeholder"
+            tty_line_input
             if [ "$parameter_input_fd" = "4" ]; then
                 IFS= read -r value <&4
             elif [ -t 0 ] && [ -r /dev/tty ]; then
@@ -1794,6 +1797,7 @@ collect_agent_parameter() {
                 IFS= read -r value
             fi
             local read_status=$?
+            tty_key_input
             tput civis 2>/dev/null >&3
             [ "$read_status" -eq 0 ] || return 1
             if [ -z "$value" ] && [ -n "$default_value" ]; then
@@ -2182,26 +2186,48 @@ read_escape_key() {
     esac
 }
 
+# Decode the key typed after y.
 read_yank_key() {
-    local yank_key=""
-    if ! IFS= read -rsn1 -t 0.5 yank_key; then
-        echo "unknown"
-        return
-    fi
-    case "$yank_key" in
+    case "$1" in
         "s") echo "shortcut_yank_session" ;;
         "p") echo "shortcut_yank_pane" ;;
+        $'\x1b') read_escape_key >/dev/null; echo "unknown" ;;
         *) echo "unknown" ;;
     esac
 }
 
-# Read a single keypress (handles escape sequences)
-read_key() {
-    if ! IFS= read -rsn1 -t 1 key; then
-        echo "timeout"
+# tmux stops drawing while a message is shown. -C keeps the menu updating under
+# it, but older versions do not have the flag.
+notify() {
+    tmux display-message -C "ClawTab: $1" 2>/dev/null || tmux display-message "ClawTab: $1"
+}
+
+# Terminals can ignore the tmux clipboard escape (Alacritty with osc52 disabled),
+# so on macOS write the clipboard directly too.
+yank() {
+    local label="$1" value="$2"
+    tmux set-buffer -w -- "$value"
+    if command -v pbcopy &>/dev/null && ! printf '%s' "$value" | pbcopy; then
+        notify "could not copy $label"
         return
     fi
-    case "$key" in
+    notify "$label yanked"
+}
+
+# The cached ID may belong to an earlier session in this pane, so a quick yank
+# waits for the current one.
+wait_for_session() {
+    local tries=0
+    while [ "$DATA_SESSION_APPLIED" -eq 0 ] && ! finish_session_load; do
+        [ "$tries" -lt 150 ] || return 1
+        tries=$((tries + 1))
+        sleep 0.02
+    done
+}
+
+# Decode a keypress (reads the rest of an escape sequence)
+read_key() {
+    case "$1" in
         "") echo "enter" ;;
         " ") echo "space" ;;
         $'\t') echo "next_tab" ;;
@@ -2217,38 +2243,35 @@ read_key() {
         "R") echo "shortcut_ai_rename" ;;
         "Y") echo "shortcut_auto_yes" ;;
         "p") echo "shortcut_pin" ;;
-        "y") read_yank_key ;;
+        "y") echo "yank_prefix" ;;
         "f") echo "shortcut_f" ;;
         "m") echo "shortcut_move" ;;
         "/") echo "search" ;;
         $'\x7f') echo "backspace" ;;
-        *) echo "char:$key" ;;
+        *) echo "char:$1" ;;
     esac
 }
 
-# Read a keypress while in search mode
+# Decode a keypress while in search mode
 read_search_key() {
-    if ! IFS= read -rsn1 -t 1 key; then
-        echo "timeout"
-        return
-    fi
-    case "$key" in
+    case "$1" in
         "") echo "enter" ;;
         $'\t') echo "next_tab" ;;
         $'\x1b') read_escape_key ;;
         $'\x7f') echo "backspace" ;;
-        *) echo "char:$key" ;;
+        *) echo "char:$1" ;;
     esac
 }
 
 # FD 3 = real terminal. All drawing goes through FD 3.
 # Default stdout goes to /dev/null to suppress stray output.
 exec 3>&1 1>/dev/null
+tty_key_input
 
 # Hide cursor, enable alternate screen
 tput civis 2>/dev/null >&3
 printf '\033[?1049h' >&3
-trap 'printf "\033[?1049l" >&3; tput cnorm 2>/dev/null >&3; if [ -n "$ACTION_PID" ]; then kill "$ACTION_PID" 2>/dev/null || true; fi; if [ -n "$DATA_PID" ]; then kill "$DATA_PID" 2>/dev/null || true; fi; if [ -n "$USAGE_PID" ]; then kill "$USAGE_PID" 2>/dev/null || true; fi; rm -f "$META_FILE" "$TITLE_FILE" "$SESSION_CACHE_TMP_FILE" "$USAGE_CACHE_TMP_FILE" "$ACTION_FILE" "$ACTION_DONE_FILE" "$DATA_PANE_COMMAND_FILE" "$DATA_SKILLS_FILE" "$DATA_SECRETS_FILE" "$DATA_SESSION_FILE" "$DATA_SESSION_DONE_FILE" "$DATA_DONE_FILE" "$USAGE_FILE" "$USAGE_DONE_FILE"' EXIT
+trap 'printf "\033[?1049l" >&3; tty_line_input; tput cnorm 2>/dev/null >&3; if [ -n "$ACTION_PID" ]; then kill "$ACTION_PID" 2>/dev/null || true; fi; if [ -n "$DATA_PID" ]; then kill "$DATA_PID" 2>/dev/null || true; fi; if [ -n "$USAGE_PID" ]; then kill "$USAGE_PID" 2>/dev/null || true; fi; rm -f "$META_FILE" "$TITLE_FILE" "$SESSION_CACHE_TMP_FILE" "$USAGE_CACHE_TMP_FILE" "$ACTION_FILE" "$ACTION_DONE_FILE" "$DATA_PANE_COMMAND_FILE" "$DATA_SKILLS_FILE" "$DATA_SECRETS_FILE" "$DATA_SESSION_FILE" "$DATA_SESSION_DONE_FILE" "$DATA_DONE_FILE" "$USAGE_FILE" "$USAGE_DONE_FILE"' EXIT
 
 # Initial draw
 draw
@@ -2256,6 +2279,10 @@ start_agent_actions_load
 
 # Event loop
 max=0
+YANK_PREFIX=0
+# Check often while data is loading. Bash 3 only accepts whole seconds.
+LOADING_KEY_WAIT=0.05
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || LOADING_KEY_WAIT=1
 while true; do
     if finish_agent_actions_load; then
         draw_tab_content
@@ -2279,8 +2306,14 @@ while true; do
         draw_status_bar
     fi
 
+    key_wait=1
+    if [ $((ACTION_LOADING + DATA_LOADING + USAGE_LOADING)) -gt 0 ]; then
+        key_wait=$LOADING_KEY_WAIT
+    fi
+    IFS= read -rsn1 -t "$key_wait" key || continue
+
     if [ $SEARCHING -eq 1 ]; then
-        search_key=$(read_search_key)
+        search_key=$(read_search_key "$key")
         case "$search_key" in
             esc)
                 SEARCHING=0
@@ -2343,9 +2376,15 @@ while true; do
         continue
     fi
 
-    local_key=$(read_key)
+    if [ $YANK_PREFIX -eq 1 ]; then
+        YANK_PREFIX=0
+        local_key=$(read_yank_key "$key")
+    else
+        local_key=$(read_key "$key")
+    fi
     case "$local_key" in
-        timeout)
+        yank_prefix)
+            YANK_PREFIX=1
             ;;
         esc)
             break
@@ -2450,16 +2489,18 @@ while true; do
             if [ $TAB -eq 0 ]; then draw_shortcuts; draw_status_bar; fi
             ;;
         shortcut_yank_session)
-            if [ -n "$SESSION_ID" ]; then
-                tmux set-buffer -w -- "$SESSION_ID"
-                tmux display-message "ClawTab: session ID yanked"
+            session_shown=$DATA_SESSION_APPLIED
+            if ! wait_for_session; then
+                notify "session ID is still loading"
+            elif [ -n "$SESSION_ID" ]; then
+                yank "session ID" "$SESSION_ID"
             else
-                tmux display-message "ClawTab: no session ID available"
+                notify "no session ID available"
             fi
+            [ "$session_shown" -eq "$DATA_SESSION_APPLIED" ] || draw
             ;;
         shortcut_yank_pane)
-            tmux set-buffer -w -- "$PANE_ID"
-            tmux display-message "ClawTab: pane ID yanked"
+            yank "pane ID" "$PANE_ID"
             ;;
         shortcut_f)
             "$CURRENT_DIR/fork-session.sh" "$PANE_ID"
