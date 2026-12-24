@@ -2056,15 +2056,29 @@ fn question_key(question: &ClaudeQuestion) -> String {
     format!("question:{}:{:x}", question.question_id, hasher.finish())
 }
 
+/// Without a matched job, `matched_group` only means that some job's folder
+/// contains the pane's directory, so the session the pane runs in wins.
+fn question_group(question: &ClaudeQuestion, pane_group: Option<String>) -> Option<String> {
+    let job_group = question.matched_group.clone();
+    let session = Some(question.tmux_session.clone());
+    let candidates = if question.matched_job.is_some() {
+        [job_group, pane_group, session]
+    } else {
+        [pane_group, session, job_group]
+    };
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|group| !group.trim().is_empty())
+}
+
 fn request_for_question(question: &ClaudeQuestion, dedupe_key: String) -> NfnRequest {
     let mut source = resolve_source(&question.pane_id, None).unwrap_or_else(|_| NfnSource {
         pane_id: Some(question.pane_id.clone()),
         cwd: Some(question.cwd.clone()),
         ..Default::default()
     });
-    source.group = question.matched_group.clone().or(source.group).or_else(|| {
-        (!question.tmux_session.trim().is_empty()).then(|| question.tmux_session.clone())
-    });
+    source.group = question_group(question, source.group.take());
     if source.window_name.is_none() && !question.window_name.trim().is_empty() {
         source.window_name = Some(question.window_name.clone());
     }
@@ -3832,6 +3846,27 @@ mod tests {
         record.request.data = json!({"event":"custom-update"});
         current.session_id = original.session_id;
         assert!(!refresh_completion_labels(&mut record, &current));
+    }
+
+    #[test]
+    fn question_cards_name_the_pane_session_unless_a_job_owns_the_pane() {
+        let mut question: ClaudeQuestion = serde_json::from_value(json!({
+            "pane_id": "%1", "question_id": "q", "cwd": "/tmp/project",
+            "tmux_session": "work", "window_name": "policies",
+            "context_lines": "Do you want to proceed?", "options": [], "matched_group": "jobs",
+        }))
+        .unwrap();
+        let group = |question: &ClaudeQuestion, pane: Option<&str>| {
+            question_group(question, pane.map(str::to_owned))
+        };
+        assert_eq!(group(&question, Some("work")).as_deref(), Some("work"));
+        assert_eq!(group(&question, Some("mine")).as_deref(), Some("mine"));
+        assert_eq!(group(&question, None).as_deref(), Some("work"));
+        question.matched_job = Some("jobs/cleanup".into());
+        assert_eq!(group(&question, Some("work")).as_deref(), Some("jobs"));
+        question.matched_job = None;
+        question.tmux_session = String::new();
+        assert_eq!(group(&question, None).as_deref(), Some("jobs"));
     }
 
     #[test]
