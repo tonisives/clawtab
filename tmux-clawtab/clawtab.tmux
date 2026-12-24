@@ -46,11 +46,9 @@ tmux bind-key "$skills_key" run-shell "$CURRENT_DIR/scripts/search-skills-launch
 tmux bind-key "$fork_key" run-shell "$CURRENT_DIR/scripts/fork-session.sh '#{pane_id}'"
 tmux bind-key "$sidebar_key" run-shell "$CURRENT_DIR/scripts/sidebar-launcher.sh '#{pane_id}'"
 
-# Keep per-window agent activity synchronized from the daemon's IPC event
-# stream. Re-sourcing replaces an older listener so script changes take effect
-# in an existing tmux server.
-listener_command="$(printf '%q' "$CURRENT_DIR/scripts/agent-status-listener.sh") --replace"
-tmux run-shell -b "$listener_command"
+# The daemon publishes agent activity itself. Stop the listener that older
+# plugin versions left running in this server.
+pkill -f '^bash [^ ]*/scripts/agent-status-listener\.sh' || true
 
 # When entering a window, prefer a pane with an active question. The helper
 # intentionally does nothing otherwise, preserving tmux's remembered active
@@ -170,25 +168,22 @@ tmux set-option -g pane-border-format "$current_border"
 tmux set-option -g pane-border-status top
 
 if [ "$border_cache_enabled" -eq 1 ]; then
-    pane_border_cache_script="$CURRENT_DIR/scripts/pane-border-cache.sh"
-    tmux set-option -gq @clawtab-pane-border-cache-command "$(printf '%q' "$pane_border_cache_script")"
-    tmux set-hook -g 'pane-focus-in[100]' \
-        "run-shell -b '$pane_border_cache_script \"#{pane_id}\" \"#{pane_width}\"'"
-    tmux set-hook -g 'after-select-window[100]' \
-        "run-shell -b '$pane_border_cache_script --window \"#{window_id}\"'"
-    tmux set-hook -g 'after-new-window[100]' \
-        "run-shell -b '$pane_border_cache_script --window \"#{window_id}\"'"
-    tmux set-hook -g 'after-split-window[100]' \
-        "run-shell -b '$pane_border_cache_script --window \"#{window_id}\"'"
-    tmux set-hook -g 'window-layout-changed[100]' \
-        "run-shell -b '$pane_border_cache_script --window \"#{window_id}\"'"
-    tmux run-shell -b "$pane_border_cache_script"
+    # The daemon fills the border options while this one is set. Hooks signal it
+    # inside tmux, without starting a process.
+    tmux set-option -gq @clawtab-pane-border-cache-command \
+        "$(printf '%q' "$CURRENT_DIR/scripts/pane-border-cache.sh")"
+    for border_hook in after-new-window after-split-window window-layout-changed; do
+        tmux set-hook -g "$border_hook[100]" 'wait-for -S clawtab-panes'
+    done
+    # Older versions also ran a script on every focus change.
+    tmux set-hook -gu 'pane-focus-in[100]'
+    tmux set-hook -gu 'after-select-window[100]'
 else
     tmux set-option -gqu @clawtab-pane-border-cache-command
 fi
 
 # Append activity indicators without replacing a user's existing window
-# formats. The custom window options are updated by agent-status-listener.sh.
+# formats. The custom window options are updated by the daemon.
 # Keep the old spinner format only for upgrading already-running tmux servers.
 spinner_command=$(printf '%q' "$CURRENT_DIR/scripts/agent-spinner.sh")
 clawtab_question_part="#{?#{@clawtab-agent-question},#[fg=yellow#,bold]!#[default],}"

@@ -7,11 +7,12 @@ mod agent_titles;
 #[cfg(test)]
 mod auto_yes_tests;
 mod window_name;
-pub use agent_titles::sync_agent_titles;
 pub use window_name::next_ct_window_name;
 mod group_session;
 pub use group_session::find_group_session;
+mod pane_border;
 mod pane_lifecycle;
+pub mod status;
 pub(crate) use pane_lifecycle::{
     capture_pane_on_activity, reconcile_pane_process_state, wait_for_pane_exit,
     PANE_RECONCILE_INTERVAL,

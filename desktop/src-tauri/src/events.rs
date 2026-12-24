@@ -139,6 +139,7 @@ impl EventSink for IpcBroadcastEventSink {
     }
 
     fn emit_pane_display_name_changed(&self, pane_id: String, display_name: Option<String>) {
+        crate::tmux::status::refresh();
         self.spawn_broadcast(IpcEvent::PaneDisplayNameChanged {
             pane_id,
             display_name,
@@ -158,6 +159,7 @@ impl EventSink for IpcBroadcastEventSink {
     }
 
     fn emit_agent_activity_changed(&self, activity: Vec<ipc::AgentActivity>) {
+        crate::tmux::status::update_activity(&activity);
         self.spawn_broadcast(IpcEvent::AgentActivityChanged(activity.clone()));
         let Some(relay) = self.relay.as_ref() else {
             return;

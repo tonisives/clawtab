@@ -10,20 +10,6 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 cat >"$TEST_DIR/tmux" <<'EOF'
 #!/usr/bin/env bash
 case "$1" in
-    display-message)
-        printf '@42\n'
-        ;;
-    list-clients)
-        printf '%s\n' "$@" >>"$TEST_TMUX_OPTIONS"
-        printf '/dev/test-client\n'
-        ;;
-    list-panes)
-        printf '%s\n' "$@" >>"$TEST_TMUX_OPTIONS"
-        printf '%%63|||120\n'
-        ;;
-    refresh-client)
-        printf '%s\n' "$@" >>"$TEST_TMUX_OPTIONS"
-        ;;
     show-option)
         if [ "${3:-}" = "pane-border-format" ]; then
             printf '%s\n' "$TEST_BORDER_FORMAT"
@@ -31,40 +17,16 @@ case "$1" in
             printf '%s\n' "${TEST_WINDOW_FORMAT:-}"
         fi
         ;;
-    set-option)
+    set-option | set-hook)
         printf '%s\n' "$@" >>"$TEST_TMUX_OPTIONS"
         ;;
 esac
 EOF
-cat >"$TEST_DIR/helper" <<'EOF'
-#!/usr/bin/env bash
-if [ "${3:-}" = "--path" ]; then
-    printf '/workspace/project\n'
-else
-    printf '%s\n' "${TEST_HELPER_INFO:-1h ago | holders perf}"
-fi
-EOF
-chmod +x "$TEST_DIR/tmux" "$TEST_DIR/helper"
+# The plugin stops an old listener, which must not reach the one in use.
+printf '#!/bin/sh\n' >"$TEST_DIR/pkill"
+chmod +x "$TEST_DIR/tmux" "$TEST_DIR/pkill"
 export PATH="$TEST_DIR:$PATH"
 export TEST_TMUX_OPTIONS="$TEST_DIR/options"
-export CLAWTAB_PANE_INFO_HELPER="$TEST_DIR/helper"
-
-bash "$PLUGIN_DIR/scripts/pane-border-cache.sh" '%63' 427
-grep -Fq '@clawtab-agent-pane-last-action-at' "$TEST_TMUX_OPTIONS"
-grep -Fq 'holders perf' "$TEST_TMUX_OPTIONS"
-if grep -Fq '1h ago | holders perf' "$TEST_TMUX_OPTIONS"; then exit 1; fi
-grep -Fxq '@clawtab-pane-has-info' "$TEST_TMUX_OPTIONS"
-grep -Fxq 'refresh-client' "$TEST_TMUX_OPTIONS"
-grep -Fxq '/dev/test-client' "$TEST_TMUX_OPTIONS"
-grep -Fq '#{==:#{window_id},@42}' "$TEST_TMUX_OPTIONS"
-grep -Fq '#{!:#{client_control_mode}}' "$TEST_TMUX_OPTIONS"
-
-# A background window refresh must enumerate the hook's explicit target.
-: >"$TEST_TMUX_OPTIONS"
-bash "$PLUGIN_DIR/scripts/pane-border-cache.sh" --window '@42'
-grep -Fxq '@42' "$TEST_TMUX_OPTIONS"
-grep -Fq '@clawtab-agent-pane-last-action-at' "$TEST_TMUX_OPTIONS"
-grep -Fxq 'refresh-client' "$TEST_TMUX_OPTIONS"
 
 # All supported helper locations must become pane options, including the
 # relocated helper used by existing tmux configurations.
@@ -83,23 +45,19 @@ for helper in '~/.config/tmux/clawtab-pane-info.sh' \
     grep -Fq '#{@clawtab-agent-title}' "$TEST_TMUX_OPTIONS"
     grep -Fxq 'top' "$TEST_TMUX_OPTIONS"
     grep -Fxq '@clawtab-pane-border-cache-command' "$TEST_TMUX_OPTIONS"
+    grep -Fxq 'window-layout-changed[100]' "$TEST_TMUX_OPTIONS"
+    grep -Fxq 'wait-for -S clawtab-panes' "$TEST_TMUX_OPTIONS"
     if grep -Fq '#(' "$TEST_TMUX_OPTIONS"; then
         printf 'pane border still invokes a shell helper: %s\n' "$helper" >&2
         exit 1
     fi
 done
 
-# Re-sourcing upgrades existing caches, while editor/helper text keeps literal hashes.
+# Re-sourcing upgrades existing caches.
 export TEST_BORDER_FORMAT='#{@clawtab-pane-path} #{@clawtab-pane-info}'
 : >"$TEST_TMUX_OPTIONS"
 bash "$PLUGIN_DIR/clawtab.tmux"
 grep -Fq '#{E:@clawtab-pane-info}' "$TEST_TMUX_OPTIONS"
-export TEST_HELPER_INFO='file #{literal}.rs'
-: >"$TEST_TMUX_OPTIONS"
-bash "$PLUGIN_DIR/scripts/pane-border-cache.sh" '%63' 427
-grep -Fq 'file ##{literal}.rs#{?#{@clawtab-agent-pane-last-action-at},' "$TEST_TMUX_OPTIONS"
-unset TEST_HELPER_INFO
-
 # A border already using the generated title must not get a second label.
 export TEST_BORDER_FORMAT='before #{@clawtab-agent-title} after'
 : >"$TEST_TMUX_OPTIONS"
@@ -139,14 +97,5 @@ export TEST_BORDER_FORMAT="$(sed -n '/^pane-border-format$/{n;p;}' "$TEST_TMUX_O
 bash "$PLUGIN_DIR/clawtab.tmux"
 if grep -Fq '! Alert' "$TEST_TMUX_OPTIONS"; then exit 1; fi
 unset TEST_WINDOW_FORMAT
-
-# Exercise the listener's real event decoder without starting a listener.
-JQ_BIN="$(command -v jq)"
-sed -n '/^snapshot_action_for_event() {/,/^}/p' "$PLUGIN_DIR/scripts/agent-status-listener.sh" >"$TEST_DIR/event-decoder.sh"
-source "$TEST_DIR/event-decoder.sh"
-action=$(snapshot_action_for_event '{"PaneDisplayNameChanged":{"pane_id":"%63","display_name":"holders perf"}}')
-[ "$(printf '%s' "$action" | jq -r '.RefreshPaneBorder')" = '%63' ]
-action=$(snapshot_action_for_event '{"PaneDisplayNameChanged":{"pane_id":"%63","display_name":null}}')
-[ "$(printf '%s' "$action" | jq -r '.RefreshPaneBorder')" = '%63' ]
 
 printf 'pane-border-cache tests passed\n'

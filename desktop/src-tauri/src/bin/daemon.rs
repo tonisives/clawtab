@@ -319,6 +319,23 @@ fn main() {
             });
         }
 
+        // Agent markers, borders and titles in tmux
+        {
+            let settings = Arc::clone(&settings);
+            let relay = Arc::clone(&relay_handle);
+            let event_sink = Arc::clone(&event_sink);
+            tokio::spawn(clawtab_lib::tmux::status::run(
+                Arc::clone(&settings),
+                move |pane_id| {
+                    if let Err(error) =
+                        rename_pane(&settings, &relay, event_sink.as_ref(), pane_id, None)
+                    {
+                        log::debug!("failed to clear the name of {pane_id}: {error}");
+                    }
+                },
+            ));
+        }
+
         // Scheduler
         let _scheduler_handle = tokio::spawn(clawtab_lib::scheduler::start(
             Arc::clone(&event_sink),
@@ -485,11 +502,31 @@ fn main() {
             let _ = tokio::signal::ctrl_c().await;
         }
         log::info!("clawtab-daemon shutting down");
+        clawtab_lib::tmux::status::stop();
         clawtab_lib::nfn::native::stop();
     });
     if !has_notifications || !clawtab_lib::nfn::native::run(rt.handle().clone()) {
         let _ = rt.block_on(daemon_task);
     }
+}
+
+fn rename_pane(
+    settings: &Arc<Mutex<AppSettings>>,
+    relay: &Mutex<Option<clawtab_lib::relay::RelayHandle>>,
+    event_sink: &dyn clawtab_lib::events::EventSink,
+    pane_id: &str,
+    display_name: Option<String>,
+) -> Result<(), String> {
+    let display_name =
+        clawtab_lib::shared_state::set_pane_display_name(settings, pane_id, display_name)?;
+    if let Some(handle) = relay.lock().as_ref() {
+        handle.send_message(&clawtab_protocol::DesktopMessage::PaneDisplayNameChanged {
+            pane_id: pane_id.to_string(),
+            display_name: display_name.clone(),
+        });
+    }
+    event_sink.emit_pane_display_name_changed(pane_id.to_string(), display_name);
+    Ok(())
 }
 
 async fn handle_ipc_command(
@@ -806,30 +843,19 @@ async fn handle_ipc_command(
             session_id,
             title,
         } => match clawtab_lib::task_titles::save(settings, provider, &session_id, &title) {
-            Ok(()) => IpcResponse::Ok,
+            Ok(()) => {
+                clawtab_lib::tmux::status::refresh();
+                IpcResponse::Ok
+            }
             Err(error) => IpcResponse::Error(error),
         },
         IpcCommand::SetPaneDisplayName {
             pane_id,
             display_name,
-        } => {
-            match clawtab_lib::shared_state::set_pane_display_name(settings, &pane_id, display_name)
-            {
-                Ok(display_name) => {
-                    if let Some(handle) = relay.lock().as_ref() {
-                        handle.send_message(
-                            &clawtab_protocol::DesktopMessage::PaneDisplayNameChanged {
-                                pane_id: pane_id.clone(),
-                                display_name: display_name.clone(),
-                            },
-                        );
-                    }
-                    event_sink.emit_pane_display_name_changed(pane_id, display_name);
-                    IpcResponse::Ok
-                }
-                Err(error) => IpcResponse::Error(error),
-            }
-        }
+        } => match rename_pane(settings, relay, event_sink.as_ref(), &pane_id, display_name) {
+            Ok(()) => IpcResponse::Ok,
+            Err(error) => IpcResponse::Error(error),
+        },
         IpcCommand::GetActiveQuestions => {
             let qs = active_questions.lock().clone();
             IpcResponse::ActiveQuestions(qs)

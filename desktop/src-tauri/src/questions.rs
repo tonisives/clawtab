@@ -36,7 +36,6 @@ type DetectedAgent = (
 );
 
 const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_secs(8);
-const PROCESS_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(5);
 const HOOK_SCREEN_FALLBACK_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Strip ANSI escape sequences from text.
@@ -185,7 +184,10 @@ pub fn parse_numbered_options(text: &str) -> Vec<QuestionOption> {
     options
 }
 
-fn parse_live_numbered_options(text: &str, provider: Option<ProcessProvider>) -> Vec<QuestionOption> {
+fn parse_live_numbered_options(
+    text: &str,
+    provider: Option<ProcessProvider>,
+) -> Vec<QuestionOption> {
     let options = parse_numbered_options(text);
     // A short Claude pane can show the prompt heading, one choice and its
     // keyboard hint while the rest of the menu is clipped.
@@ -784,19 +786,9 @@ pub async fn question_detection_loop(
     let mut question_signature = String::new();
     let mut pane_captures = HashMap::new();
     let mut bell_synced_auto_yes_panes = HashSet::new();
-    let mut titles_synced_at: Option<Instant> = None;
 
     loop {
         let process_snapshot = ProcessSnapshot::recent();
-        if titles_synced_at.is_none_or(|time| time.elapsed() >= PROCESS_SNAPSHOT_INTERVAL) {
-            let task_titles = settings.lock().session_task_titles.clone();
-            if let Err(error) =
-                crate::terminal_backend::sync_agent_titles(&process_snapshot, &task_titles)
-            {
-                log::debug!("failed to sync agent titles: {}", error);
-            }
-            titles_synced_at = Some(Instant::now());
-        }
         let mut immediate_captures = auto_yes_panes.lock().clone();
         immediate_captures.extend(question_cache.keys().cloned());
         let detection = detect_question_processes(
@@ -915,6 +907,7 @@ pub async fn question_detection_loop(
         if let Some(service) = crate::nfn::service() {
             service.sync_activity(&activity);
         }
+        crate::tmux::status::set_activity(&activity);
         if activity_changed {
             event_sink.emit_agent_activity_changed(activity);
         }

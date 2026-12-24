@@ -1,114 +1,28 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::agent_session::{detect_process_provider, ProcessProvider, ProcessSnapshot};
-
-const SEPARATOR: &str = "|CT|";
 pub(super) const MANUAL_RENAME_HOOK: &str = "if-shell -F '#{==:#{@clawtab-title-renaming},1}' 'set-option -wqu @clawtab-title-renaming' 'set-option -wq @clawtab-manual-window-name 1'";
 
-struct TitlePane<'a> {
-    pane_id: &'a str,
-    window_id: &'a str,
-    window_name: &'a str,
-    automatic_rename: bool,
-    last_window_title: &'a str,
-    manual_window_name: bool,
-    cached_title: &'a str,
-    border_cache_command: &'a str,
-    title: Option<String>,
-    is_agent: bool,
+/// Generated labels stay separate from OSC pane titles, which Codex uses to identify
+/// daemon-backed sessions.
+pub(super) struct TitlePane<'a> {
+    pub pane_id: &'a str,
+    pub window_id: &'a str,
+    pub window_name: &'a str,
+    pub automatic_rename: bool,
+    pub last_window_title: &'a str,
+    pub manual_window_name: bool,
+    pub cached_title: &'a str,
+    pub title: Option<String>,
+    pub is_agent: bool,
 }
 
-/// Refresh generated labels separately from OSC pane titles, which Codex uses
-/// to identify daemon-backed sessions. Run even when no UI client is connected.
-pub fn sync_agent_titles(
-    snapshot: &ProcessSnapshot,
-    task_titles: &crate::task_titles::TaskTitles,
-) -> Result<(), String> {
-    let output = super::run(
-        &["list-panes", "-a", "-F", "#{pane_id}|CT|#{pane_pid}|CT|#{pane_current_path}|CT|#{window_id}|CT|#{window_name}|CT|#{automatic-rename}|CT|#{@clawtab-auto-window-name}|CT|#{@clawtab-manual-window-name}|CT|#{@clawtab-agent-title}|CT|#{@clawtab-display-name}|CT|#{session_name}|CT|#{@clawtab-pane-border-cache-command}"],
-        "tmux::sync_agent_titles::list_panes",
-    ).map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Ok(());
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let panes: Vec<_> = stdout
-        .lines()
-        .filter_map(|line| {
-            let fields: Vec<_> = line.splitn(12, SEPARATOR).collect();
-            if fields.len() != 12
-                || (fields[10].starts_with("clawtab-") && fields[10].contains("-view-"))
-            {
-                return None;
-            }
-            let provider = detect_process_provider(fields[1], Some(snapshot));
-            let is_agent = provider.is_some_and(|provider| provider != ProcessProvider::Shell);
-            let title = if is_agent {
-                let info = crate::agent_session::resolve_session_info_for_provider_with_cwd_fast(
-                    fields[1],
-                    provider,
-                    Some(snapshot),
-                    Some(fields[2]),
-                );
-                // Explicit pane names take priority over provider-generated names.
-                let name = if fields[9].is_empty() {
-                    task_titles
-                        .get(provider, info.session_id.as_deref())
-                        .map(str::to_owned)
-                        .or(info.title)
-                } else {
-                    Some(fields[9].to_string())
-                };
-                name.and_then(|name| clean_title(&name))
-            } else {
-                None
-            };
-            Some(TitlePane {
-                pane_id: fields[0],
-                window_id: fields[3],
-                window_name: fields[4],
-                automatic_rename: fields[5] == "1",
-                last_window_title: fields[6],
-                manual_window_name: fields[7] == "1",
-                cached_title: fields[8],
-                title,
-                is_agent,
-                border_cache_command: fields[11],
-            })
-        })
-        .collect();
-    let commands = title_commands(&panes);
-    if commands.is_empty() {
-        return Ok(());
-    }
-    // The hook distinguishes our own rename from an explicit user rename,
-    // including one that happens to choose the current generated name.
-    let mut args = vec![
-        "set-hook".to_string(),
-        "-g".to_string(),
-        "after-rename-window[111]".to_string(),
-        MANUAL_RENAME_HOOK.to_string(),
-    ];
-    for command in commands {
-        args.push(";".to_string());
-        args.extend(command);
-    }
-    let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let output =
-        super::run(&args, "tmux::sync_agent_titles::apply").map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    Ok(())
-}
-
-fn clean_title(title: &str) -> Option<String> {
+pub(super) fn clean_title(title: &str) -> Option<String> {
     let title: String = title.chars().filter(|ch| !ch.is_control()).collect();
     let title = title.trim();
     (!title.is_empty()).then(|| title.to_string())
 }
 
-fn title_commands(panes: &[TitlePane<'_>]) -> Vec<Vec<String>> {
+pub(super) fn title_commands(panes: &[TitlePane<'_>]) -> Vec<Vec<String>> {
     let mut counts = HashMap::<&str, usize>::new();
     let mut seen = HashSet::new();
     for pane in panes {
@@ -135,15 +49,6 @@ fn title_commands(panes: &[TitlePane<'_>]) -> Vec<Vec<String>> {
                 "@clawtab-agent-title",
                 &escaped_title,
             ]));
-            if !pane.border_cache_command.is_empty() {
-                commands.push(command(&[
-                    "run-shell",
-                    "-b",
-                    "-t",
-                    pane.pane_id,
-                    "#{@clawtab-pane-border-cache-command} '#{pane_id}'",
-                ]));
-            }
         }
         if title.is_empty() || counts.get(pane.window_id) != Some(&1) || pane.manual_window_name {
             continue;
@@ -196,7 +101,7 @@ fn title_commands(panes: &[TitlePane<'_>]) -> Vec<Vec<String>> {
     commands
 }
 
-fn command(args: &[&str]) -> Vec<String> {
+pub(super) fn command(args: &[&str]) -> Vec<String> {
     // tmux's argv parser treats a trailing semicolon as a command separator,
     // even inside a single argument. Escape only that final character.
     args.iter()
@@ -220,7 +125,6 @@ mod tests {
             last_window_title: "",
             manual_window_name: false,
             cached_title: "",
-            border_cache_command: "",
             title: Some("Repair state".to_string()),
             is_agent: true,
         }
