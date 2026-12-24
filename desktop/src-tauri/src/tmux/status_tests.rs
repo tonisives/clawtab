@@ -202,6 +202,28 @@ fn marker_ignores_agent_output_times_and_reads_the_session_size() {
 }
 
 #[test]
+fn a_custom_name_is_cleared_only_when_the_agent_is_seen_to_have_left() {
+    let mut named = pane("%1", "@1");
+    named.marker = agent(Marker::default());
+    let mut rows = vec![row(&named)];
+    rows[0].display_name = "team/weekly-report";
+    let name = |agent_left| {
+        let name = PaneName {
+            agent_left,
+            ..PaneName::default()
+        };
+        HashMap::from([("%1".to_string(), name)])
+    };
+    let detected = HashMap::from([("%1".to_string(), named.marker)]);
+    let none = HashMap::new();
+
+    assert_eq!(named_panes_without_agent(&rows, &none, &name(true)), ["%1"]);
+    // An empty detection without a process listing says nothing about the agent.
+    assert!(named_panes_without_agent(&rows, &none, &name(false)).is_empty());
+    assert!(named_panes_without_agent(&rows, &detected, &name(true)).is_empty());
+}
+
+#[test]
 fn large_updates_are_split_below_the_tmux_limits() {
     for (count, size) in [(60, 900), (400, 1)] {
         let value = "a".repeat(size);

@@ -161,6 +161,10 @@ impl ProcessSnapshot {
         snapshot
     }
 
+    pub(crate) fn contains(&self, pid: &str) -> bool {
+        self.commands.contains_key(pid)
+    }
+
     fn add_managed(&mut self) {
         for info in crate::managed::list()
             .unwrap_or_default()

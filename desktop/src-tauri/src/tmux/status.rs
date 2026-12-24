@@ -418,7 +418,7 @@ fn sync(sessions: &mut Sessions, settings: &Mutex<AppSettings>) -> Result<Vec<St
     let mut left = Vec::new();
     if let Some(markers) = MARKERS.lock().as_ref() {
         commands.extend(marker_commands(&rows, markers));
-        left = named_panes_without_agent(&rows, markers);
+        left = named_panes_without_agent(&rows, markers, &names);
         if rows.first().is_some_and(|row| !row.daemon_running) {
             commands.push(command(&[
                 "set-option",
@@ -443,10 +443,14 @@ fn sync(sessions: &mut Sessions, settings: &Mutex<AppSettings>) -> Result<Vec<St
 fn named_panes_without_agent(
     rows: &[PaneRow<'_>],
     markers: &HashMap<String, Marker>,
+    names: &HashMap<String, PaneName>,
 ) -> Vec<String> {
     rows.iter()
         .filter(|row| {
-            row.marker.present && !row.display_name.is_empty() && !markers.contains_key(row.pane_id)
+            row.marker.present
+                && !row.display_name.is_empty()
+                && !markers.contains_key(row.pane_id)
+                && names.get(row.pane_id).is_some_and(|name| name.agent_left)
         })
         .map(|row| row.pane_id.to_string())
         .collect()
@@ -470,6 +474,9 @@ fn redraw_commands(listing: &str, windows: &HashSet<&str>) -> Commands {
 #[derive(Default)]
 struct PaneName {
     is_agent: bool,
+    /// The pane's process is listed without an agent. False when the listing failed, since
+    /// a cleared name cannot be recovered.
+    agent_left: bool,
     has_session: bool,
     title: Option<String>,
     /// The title, or a message when the session has no title yet.
@@ -498,6 +505,7 @@ fn pane_names(
             .filter(|provider| *provider != ProcessProvider::Shell);
         let Some(provider) = provider else {
             let name = PaneName {
+                agent_left: snapshot.contains(row.pid),
                 label: row.display_name.to_string(),
                 ..PaneName::default()
             };
@@ -537,6 +545,7 @@ fn pane_names(
             .to_string();
         let name = PaneName {
             is_agent: true,
+            agent_left: false,
             has_session: info.session_started_at.is_some() || info.started_epoch.is_some(),
             title,
             label,
