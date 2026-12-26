@@ -8,6 +8,8 @@ mod latest_message;
 pub(crate) mod lifecycle;
 mod opencode;
 mod output;
+mod process_table;
+pub(crate) use process_table::parent_and_program;
 
 pub(crate) use latest_message::latest_agent_message;
 
@@ -21,7 +23,6 @@ pub(crate) use codex::title_matches as codex_title_matches;
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::process::Command;
 
 #[derive(Default)]
 pub(crate) struct SessionActivity {
@@ -225,55 +226,30 @@ impl ProcessSnapshot {
     }
     #[cfg(unix)]
     pub fn capture() -> Self {
-        Self::capture_processes(&["-Ao", "pid=,ppid=,lstart=,command="], true)
+        let mut snapshot = Self::of(process_table::all());
+        if !snapshot.commands.is_empty() {
+            snapshot.add_managed();
+        }
+        snapshot
     }
 
     pub fn capture_pids(pids: &[&str]) -> Self {
-        Self::capture_processes(
-            &["-p", &pids.join(","), "-o", "pid=,ppid=,lstart=,command="],
-            false,
-        )
+        Self::of(process_table::some(pids))
     }
 
-    fn capture_processes(args: &[&str], include_managed: bool) -> Self {
-        let output = match Command::new("ps").args(args).output() {
-            Ok(o) if o.status.success() => o,
-            _ => return Self::default(),
-        };
-
+    fn of(processes: Vec<process_table::Process>) -> Self {
         let mut snapshot = Self::default();
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let mut parts = line.split_whitespace();
-            let pid = match parts.next() {
-                Some(pid) => pid,
-                None => continue,
-            };
-            let ppid = match parts.next() {
-                Some(ppid) => ppid,
-                None => continue,
-            };
-            // lstart= emits exactly 5 fixed tokens: "Day Mon DoM HH:MM:SS Year"
-            let lstart_tokens: Vec<&str> = (0..5).filter_map(|_| parts.next()).collect();
-            if lstart_tokens.len() < 5 {
-                continue;
-            }
-            let lstart_str = lstart_tokens.join(" ");
-            let command = parts.collect::<Vec<_>>().join(" ");
-            if command.is_empty() {
-                continue;
-            }
-            snapshot.commands.insert(pid.to_string(), command);
+        for process in processes {
+            let pid = process.pid.to_string();
             snapshot
                 .children
-                .entry(ppid.to_string())
+                .entry(process.parent.to_string())
                 .or_default()
-                .push(pid.to_string());
-            if let Some(epoch) = parse_lstart(&lstart_str) {
-                snapshot.start_epoch.insert(pid.to_string(), epoch);
+                .push(pid.clone());
+            if let Some(started) = process.started {
+                snapshot.start_epoch.insert(pid.clone(), started);
             }
-        }
-        if include_managed {
-            snapshot.add_managed();
+            snapshot.commands.insert(pid, process.command);
         }
         snapshot
     }
@@ -304,15 +280,6 @@ impl ProcessSnapshot {
     pub fn start_epoch_for_pid(&self, pid: &str) -> Option<i64> {
         self.start_epoch.get(pid).copied()
     }
-}
-
-fn parse_lstart(s: &str) -> Option<i64> {
-    use chrono::{NaiveDateTime, TimeZone};
-    let naive = NaiveDateTime::parse_from_str(s, "%a %b %e %H:%M:%S %Y").ok()?;
-    chrono::Local
-        .from_local_datetime(&naive)
-        .single()
-        .map(|dt| dt.timestamp())
 }
 
 /// Resolve session info for an agent pane.

@@ -12,6 +12,7 @@ mod group_session;
 pub use group_session::find_group_session;
 mod pane_border;
 mod pane_lifecycle;
+pub(crate) mod panes;
 pub mod status;
 pub(crate) use pane_lifecycle::{
     capture_pane_on_activity, reconcile_pane_process_state, wait_for_pane_exit,
@@ -286,31 +287,22 @@ fn is_view_session(name: &str) -> bool {
 /// Instead, look up the pane's window_id, then list all windows to find the
 /// non-view session that owns that window.
 pub fn resolve_real_session_for_pane(pane_id: &str) -> Result<String, String> {
-    let window_id = run(
-        &["display-message", "-t", pane_id, "-p", "#{window_id}"],
-        "tmux::resolve_real_session_for_pane::window_id",
-    )
-    .map_err(|e| format!("Failed to resolve window for pane: {}", e))?;
-    if !window_id.status.success() {
-        return Err(format!(
-            "tmux error: {}",
-            String::from_utf8_lossy(&window_id.stderr).trim()
-        ));
-    }
-    let window_id = String::from_utf8_lossy(&window_id.stdout)
-        .trim()
-        .to_string();
-
     let output = run(
         &[
+            "display-message",
+            "-t",
+            pane_id,
+            "-p",
+            "#{window_id}",
+            ";",
             "list-windows",
             "-a",
             "-F",
             "#{session_name}\x1e#{window_id}",
         ],
-        "tmux::resolve_real_session_for_pane::list_windows",
+        "tmux::resolve_real_session_for_pane",
     )
-    .map_err(|e| format!("Failed to list windows: {}", e))?;
+    .map_err(|e| format!("Failed to resolve window for pane: {}", e))?;
     if !output.status.success() {
         return Err(format!(
             "tmux error: {}",
@@ -318,8 +310,9 @@ pub fn resolve_real_session_for_pane(pane_id: &str) -> Result<String, String> {
         ));
     }
     let raw = String::from_utf8_lossy(&output.stdout);
+    let (window_id, windows) = raw.split_once('\n').unwrap_or((&raw, ""));
     let mut fallback: Option<String> = None;
-    for line in raw.lines() {
+    for line in windows.lines() {
         let mut parts = line.splitn(2, '\x1e');
         let session = parts.next().unwrap_or("");
         let wid = parts.next().unwrap_or("");

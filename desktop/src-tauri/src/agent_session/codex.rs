@@ -268,36 +268,23 @@ fn read_pane_title_sessions() -> Option<HashMap<String, PaneTitleSession>> {
     )
     .ok()?;
     let mut sessions = HashMap::new();
-    let output = std::process::Command::new("tmux")
-        .args([
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_pid}\t#{pane_current_path}\t#{pane_title}",
-        ])
-        .output()
-        .ok();
-    let output = output.filter(|output| output.status.success());
-    let stdout = output.map(|output| output.stdout).unwrap_or_default();
+    let panes = crate::tmux::panes::recent().unwrap_or_default();
     let snapshot = ProcessSnapshot::recent();
-    for line in String::from_utf8_lossy(&stdout).lines() {
-        let mut parts = line.splitn(3, '\t');
-        let (Some(pid), Some(cwd), Some(title)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
+    for pane in panes.iter() {
+        let (pid, cwd, title) = (&pane.pid, &pane.path, &pane.title);
         if sessions.contains_key(pid) {
             continue;
         }
         let session = session_for_title(&conn, title, cwd).or_else(|| {
             let codex_pid = if is_codex_process_with_snapshot(pid, Some(&snapshot)) {
-                pid.to_string()
+                pid.clone()
             } else {
                 find_codex_child(pid, Some(&snapshot))?
             };
             session_for_resumed_title(&conn, title, snapshot.command_for_pid(&codex_pid)?)
         });
         if let Some(session) = session {
-            sessions.insert(pid.to_string(), session);
+            sessions.insert(pid.clone(), session);
         }
     }
     for info in crate::managed::list().unwrap_or_default() {

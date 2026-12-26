@@ -193,9 +193,13 @@ impl Service {
             let service = self.clone();
             let (invalid_sources, completion_sources) = tokio::task::spawn_blocking(move || {
                 service.refresh_pane_focus();
-                let mut invalid = closed_pending_sources(&records, || {
-                    tmux(&["list-panes", "-a", "-F", "#{pane_id}"])
-                });
+                let mut invalid =
+                    closed_pending_sources(&records, || pane_ids(crate::tmux::panes::recent()));
+                if !invalid.is_empty() {
+                    // The pane may be newer than the last listing.
+                    invalid =
+                        closed_pending_sources(&records, || pane_ids(crate::tmux::panes::list()));
+                }
                 if check_identity {
                     invalid.extend(invalid_pending_sources(&records));
                 }
@@ -2335,19 +2339,28 @@ fn resolve_source_at(
     socket: Option<&str>,
 ) -> Result<NfnSource, String> {
     let tmux = |args: &[&str]| tmux_at(socket, args);
-    let pid = if crate::managed::is_managed(pane) {
-        crate::terminal_backend::pane_pid(pane)?
+    let (pid, cwd, labels) = if crate::managed::is_managed(pane) {
+        (
+            crate::terminal_backend::pane_pid(pane)?,
+            crate::terminal_backend::get_pane_path(pane)?,
+            None,
+        )
     } else {
-        tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"])?
+        let details = tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_pid}\n#{window_panes}\n#{window_name}\n#{pane_title}\n#{pane_current_path}",
+        ])?;
+        let mut parts = details.splitn(5, '\n').map(str::to_owned);
+        let mut next = || parts.next().unwrap_or_default();
+        let (pid, labels) = (next(), [next(), next(), next()]);
+        (pid, next(), Some(labels))
     };
     if pid.is_empty() {
         return Err(format!("Pane {pane} is no longer available"));
     }
-    let cwd = if crate::managed::is_managed(pane) {
-        crate::terminal_backend::get_pane_path(pane)?
-    } else {
-        tmux(&["display-message", "-p", "-t", pane, "#{pane_current_path}"])?
-    };
     let snapshot = crate::agent_session::ProcessSnapshot::capture();
     let provider = crate::agent_session::detect_process_provider(&pid, Some(&snapshot));
     let agent_pid = crate::agent_session::provider_process_pid(&pid, &snapshot);
@@ -2394,25 +2407,10 @@ fn resolve_source_at(
         client_tty,
         ..Default::default()
     };
-    if !crate::managed::is_managed(pane) {
-        if let Ok(labels) = tmux(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{window_panes}\n#{window_name}\n#{pane_title}",
-        ]) {
-            let mut lines = labels.lines();
-            source.window_panes = lines.next().and_then(|count| count.parse().ok());
-            source.window_name = lines
-                .next()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned);
-            source.pane_title = lines
-                .next()
-                .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned);
-        }
+    if let Some([window_panes, window_name, pane_title]) = labels {
+        source.window_panes = window_panes.parse().ok();
+        source.window_name = Some(window_name).filter(|name| !name.trim().is_empty());
+        source.pane_title = Some(pane_title).filter(|title| !title.trim().is_empty());
         if source.group.is_none() {
             source.group = crate::tmux::resolve_real_session_for_pane(pane).ok();
         }
@@ -2759,6 +2757,11 @@ fn invalid_pending_sources(records: &[NfnRecord]) -> HashSet<String> {
         .filter(|record| validator.validate(&record.request.source).is_err())
         .map(|record| record.id.clone())
         .collect()
+}
+
+fn pane_ids(panes: Result<Arc<Vec<crate::tmux::panes::Pane>>, String>) -> Result<String, String> {
+    let ids: Vec<_> = panes?.iter().map(|pane| pane.id.clone()).collect();
+    Ok(ids.join("\n"))
 }
 
 fn closed_pending_sources(
@@ -4261,16 +4264,10 @@ fn select_terminal_client<'a>(
 
 fn terminal_app_pid(mut pid: u32) -> Option<u32> {
     for _ in 0..20 {
-        let output = std::process::Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "ppid=,comm="])
-            .output()
-            .ok()?;
-        let value = String::from_utf8_lossy(&output.stdout);
-        let (parent, command) = value.trim().split_once(char::is_whitespace)?;
-        if command.contains(".app/Contents/MacOS/") {
+        let (parent, program) = crate::agent_session::parent_and_program(pid)?;
+        if program.contains(".app/Contents/MacOS/") {
             return Some(pid);
         }
-        let parent = parent.parse::<u32>().ok()?;
         if parent <= 1 || parent == pid {
             return None;
         }

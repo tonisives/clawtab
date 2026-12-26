@@ -2091,23 +2091,6 @@ fn detect_questions_is_view_session(name: &str) -> bool {
     name.starts_with("clawtab-") && name.contains("-view-")
 }
 
-const DETECT_QUESTIONS_SEP: &str = "|||";
-
-fn list_panes_for_questions() -> Option<String> {
-    use std::process::Command;
-    let format_str = format!(
-        "#{{pane_id}}{0}#{{pane_current_command}}{0}#{{pane_current_path}}{0}#{{session_name}}{0}#{{window_name}}{0}#{{pane_pid}}{0}#{{history_size}}{0}#{{pane_width}}{0}#{{pane_height}}{0}#{{cursor_y}}{0}#{{pane_title}}",
-        DETECT_QUESTIONS_SEP
-    );
-    match Command::new("tmux")
-        .args(["list-panes", "-a", "-F", &format_str])
-        .output()
-    {
-        Ok(o) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).to_string()),
-        _ => None,
-    }
-}
-
 fn collect_q_running_panes(
     jobs_config: &Arc<Mutex<JobsConfig>>,
     job_status: &Arc<Mutex<HashMap<String, JobStatus>>>,
@@ -2192,7 +2175,7 @@ fn detect_question_processes(
     pane_captures: &mut HashMap<String, PaneCapture>,
 ) -> DetectionResult {
     let now = Instant::now();
-    let stdout = list_panes_for_questions().unwrap_or_default();
+    let panes = crate::tmux::panes::list().unwrap_or_default();
 
     let running_panes = collect_q_running_panes(jobs_config, job_status);
     let match_entries = collect_q_match_entries(jobs_config);
@@ -2204,27 +2187,9 @@ fn detect_question_processes(
     let mut results = Vec::new();
     let mut capture_requests = Vec::new();
 
-    for line in stdout.lines() {
-        let parts: Vec<&str> = line.splitn(11, DETECT_QUESTIONS_SEP).collect();
-        if parts.len() < 11 {
-            continue;
-        }
-        let (
-            pane_id,
-            _command,
-            cwd,
-            session,
-            window,
-            pane_pid,
-            history_size,
-            pane_width,
-            pane_height,
-            cursor_y,
-            pane_title,
-        ) = (
-            parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7],
-            parts[8], parts[9], parts[10],
-        );
+    for pane in panes.iter() {
+        let (pane_id, pane_pid) = (pane.id.as_str(), pane.pid.as_str());
+        let (cwd, session) = (pane.path.as_str(), pane.session.as_str());
 
         all_pane_ids.insert(pane_id.to_string());
         if detect_questions_is_view_session(session) || !seen.insert(pane_id) {
@@ -2239,7 +2204,7 @@ fn detect_question_processes(
             pane_pid,
             provider,
             process_snapshot,
-            pane_title,
+            &pane.title,
             cwd,
         );
         session_activity.insert(
@@ -2260,24 +2225,20 @@ fn detect_question_processes(
         let (matched_group, matched_job) =
             resolve_q_group_job(pane_id, cwd, &running_panes, &match_entries);
 
-        let history_size = history_size.parse().unwrap_or_default();
-        let pane_width = pane_width.parse().unwrap_or_default();
-        let pane_height = pane_height.parse().unwrap_or_default();
-        let cursor_y = cursor_y.parse().unwrap_or_default();
         let hook_state = hook_runtime.pane_state(pane_id, provider);
         let mut process = (
             pane_id.to_string(),
             cwd.to_string(),
             session.to_string(),
-            window.to_string(),
+            pane.window.clone(),
             String::new(),
             matched_group,
             matched_job,
             String::new(),
             String::new(),
-            history_size,
-            pane_width,
-            pane_height,
+            pane.history_size,
+            pane.width,
+            pane.height,
             provider,
             hook_state.is_some(),
         );
@@ -2285,13 +2246,13 @@ fn detect_question_processes(
             let cached = pane_captures.get(pane_id).filter(|entry| {
                 !immediate_captures.contains(pane_id)
                     && entry.reusable(agent_processes.get(pane_id), hook_state.as_ref(), now)
-                    && entry.layout == (history_size, pane_width, pane_height)
+                    && entry.layout == (pane.history_size, pane.width, pane.height)
             });
             if let Some(cached) = cached {
                 cached.restore(&mut process);
             } else {
                 pane_captures.remove(pane_id);
-                capture_requests.push((results.len(), pane_id, pane_height, cursor_y, hook_state));
+                capture_requests.push((results.len(), pane, hook_state));
             }
         }
         results.push(process);
@@ -2374,7 +2335,7 @@ fn detect_question_processes(
 
     let tmux_requests: Vec<(&str, u16)> = capture_requests
         .iter()
-        .map(|(_, pane_id, pane_height, _, _)| (*pane_id, *pane_height))
+        .map(|(_, pane, _)| (pane.id.as_str(), pane.height))
         .collect();
     let captures =
         crate::terminal_backend::capture_pane_screens(&tmux_requests).unwrap_or_else(|error| {
@@ -2387,9 +2348,7 @@ fn detect_question_processes(
                 })
                 .collect()
         });
-    for ((result_index, pane_id, _, cursor_y, hook), visible) in
-        capture_requests.into_iter().zip(captures)
-    {
+    for ((result_index, pane, hook), visible) in capture_requests.into_iter().zip(captures) {
         // The visible screen contains interactive prompts and TUI repaint
         // activity. Scrollback growth is already available through
         // `history_size`, so a separate history capture would only duplicate
@@ -2397,10 +2356,10 @@ fn detect_question_processes(
         store_pane_capture(
             pane_captures,
             &mut results[result_index],
-            agent_processes.get(pane_id),
+            agent_processes.get(&pane.id),
             hook,
             visible,
-            cursor_y,
+            pane.cursor_y,
         );
     }
     pane_captures.retain(|pane_id, _| agent_processes.contains_key(pane_id));
