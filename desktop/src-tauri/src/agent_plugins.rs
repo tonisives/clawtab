@@ -1912,58 +1912,58 @@ async fn choose_codex_option(
     target: &str,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
-    let target_lower = target.to_ascii_lowercase();
-    let started = Instant::now();
-    loop {
-        if cancel.is_cancelled() {
-            return Err("Plugin cancelled".into());
-        }
-        let screen = capture_plain(pane_id)?;
-        if !codex_menu_ready(&screen) {
-            if started.elapsed() >= CODEX_MENU_READY_TIMEOUT {
-                return Err("Codex option picker did not appear".into());
-            }
-            tokio::time::sleep(CODEX_MENU_POLL_INTERVAL).await;
-            continue;
-        }
-        if screen
-            .lines()
-            .any(|line| selected_option_matches(line, &target_lower))
-        {
-            crate::terminal_backend::send_key_to_pane(pane_id, "Enter")?;
-            return Ok(());
-        }
-        break;
-    }
-
-    // Navigate by the selected label instead of the displayed ordinal. Codex
-    // versions differ in whether number keys activate picker entries, and
-    // model additions can reorder those entries while an older CLI process is
-    // still running. Following the selection marker works across both picker
-    // variants and remains stable when models are added or reordered.
-    for _ in 0..128 {
-        if cancel.is_cancelled() {
-            return Err("Plugin cancelled".into());
-        }
-        let screen = capture_plain(pane_id)?;
-        if !codex_menu_ready(&screen) {
-            return Err("Codex option picker closed before the requested option was found".into());
-        }
-        if screen
-            .lines()
-            .any(|line| selected_option_matches(line, &target_lower))
-        {
-            crate::terminal_backend::send_key_to_pane(pane_id, "Enter")?;
-            return Ok(());
-        }
-        crate::terminal_backend::send_key_to_pane(pane_id, "Down")?;
-        tokio::time::sleep(CODEX_MENU_POLL_INTERVAL).await;
-    }
-    Err("Could not safely select the requested Codex option".into())
+    navigate_codex_menu(
+        target,
+        cancel,
+        || capture_plain(pane_id),
+        |key| crate::terminal_backend::send_key_to_pane(pane_id, key),
+    )
+    .await
 }
 
-fn codex_menu_ready(screen: &str) -> bool {
-    codex_active_model_dialog(screen)
+async fn navigate_codex_menu(
+    target: &str,
+    cancel: &CancellationToken,
+    mut capture: impl FnMut() -> Result<String, String>,
+    mut send: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let target_id = codex_label_id(target);
+    let mut previous = None;
+    let mut visited = HashSet::new();
+    let mut last_move = Instant::now();
+    while visited.len() < 128 {
+        if cancel.is_cancelled() {
+            return Err("Plugin cancelled".into());
+        }
+        let screen = capture()?;
+        let open = codex_active_model_dialog(&screen);
+        if !open && previous.is_some() {
+            return Err("Codex option picker closed before the requested option was found".into());
+        }
+        let selected = if open {
+            screen.lines().rev().find_map(selected_codex_option)
+        } else {
+            None
+        };
+        // A capture can still show the row from before the last Down.
+        // Only move once per redraw, and stop when the menu wraps.
+        if let Some(selected) = selected.filter(|row| Some(row) != previous.as_ref()) {
+            if selected == target_id {
+                return send("Enter");
+            }
+            if !visited.insert(selected.clone()) {
+                break;
+            }
+            previous = Some(selected);
+            send("Down")?;
+            last_move = Instant::now();
+        }
+        if last_move.elapsed() >= CODEX_MENU_READY_TIMEOUT {
+            return Err(format!("Codex picker did not advance to {target}"));
+        }
+        tokio::time::sleep(CODEX_MENU_POLL_INTERVAL).await;
+    }
+    Err(format!("Codex did not list {target} in the picker"))
 }
 
 fn codex_active_reasoning_menu(screen: &str) -> bool {
@@ -2096,31 +2096,21 @@ fn is_braille(character: char) -> bool {
     ('\u{2800}'..='\u{28ff}').contains(&character)
 }
 
-fn selected_option_matches(line: &str, target: &str) -> bool {
-    let trimmed = line.trim_start();
-    let Some(marker) = ["›", ">"]
-        .into_iter()
-        .find(|marker| trimmed.starts_with(marker))
-    else {
-        return false;
-    };
-    let mut option = trimmed[marker.len()..].trim_start();
+// Codex displays gpt-6.3-astra as either GPT-6.3 Astra or GPT-6.3-Astra.
+fn codex_label_id(label: &str) -> String {
+    label.to_ascii_lowercase().replace(' ', "-")
+}
+
+fn selected_codex_option(line: &str) -> Option<String> {
+    let mut option = line.trim_start().strip_prefix(['›', '>'])?.trim_start();
     if let Some((ordinal, rest)) = option.split_once('.') {
         if !ordinal.is_empty() && ordinal.chars().all(|character| character.is_ascii_digit()) {
             option = rest.trim_start();
         }
     }
-    option_text_matches(option, target)
-}
-
-fn option_text_matches(option: &str, target: &str) -> bool {
-    let option_lower = option.to_ascii_lowercase();
-    option_lower.strip_prefix(target).is_some_and(|remainder| {
-        remainder.is_empty()
-            || remainder.starts_with(char::is_whitespace)
-            || remainder.starts_with('(')
-            || remainder.starts_with('…')
-    })
+    // Two spaces separate the label from the description column.
+    let label = option.split("  ").next()?.split(['(', '…']).next()?.trim();
+    (!label.is_empty()).then(|| codex_label_id(label))
 }
 
 async fn wait_for_model(
@@ -2186,28 +2176,42 @@ fn live_footer_selection(captured: &str) -> Option<LiveModelSelection> {
             .find("context")
             .or_else(|| codex_vim_label(line).map(|(index, _)| index));
         // A footer can omit both context usage and the Vim indicator.
-        // Unmarked lines must consist of exactly the model and effort.
         let prefix = marker.map_or(line.trim(), |index| line[..index].trim());
-        if marker.is_none() && (composer.is_none() || prefix.split_whitespace().count() != 2) {
-            return None;
-        }
         let selection = parse_live_model_prefix(prefix)?;
         selection.effort.as_ref()?;
+        // Unmarked lines must consist of exactly the model and effort.
+        if marker.is_none() {
+            composer?;
+            let (label, _) = prefix.rsplit_once(char::is_whitespace)?;
+            if codex_label_id(label.trim_end()) != selection.model {
+                return None;
+            }
+        }
         Some(selection)
     })
 }
 
 fn parse_live_model_prefix(prefix: &str) -> Option<LiveModelSelection> {
     let mut fields = prefix.split_whitespace();
-    let model = fields.next()?.to_string();
-    if !valid_model_footer_value(&model) {
-        return None;
-    }
-    let effort = fields.find_map(|field| {
+    let first = fields.next()?;
+    let effort = fields.clone().find_map(|field| {
         let candidate = field.trim_matches(|character: char| !character.is_ascii_alphanumeric());
         matches!(candidate, "low" | "medium" | "high" | "xhigh" | "max")
             .then(|| candidate.to_string())
     });
+    let model = match (fields.next(), fields.next()) {
+        (Some(family), Some(level))
+            if first.to_ascii_lowercase().starts_with("gpt-")
+                && family.chars().all(|c| c.is_ascii_alphabetic())
+                && Some(level) == effort.as_deref() =>
+        {
+            codex_label_id(&format!("{first} {family}"))
+        }
+        _ => first.to_ascii_lowercase(),
+    };
+    if !valid_model_footer_value(&model) {
+        return None;
+    }
     Some(LiveModelSelection { model, effort })
 }
 
@@ -2577,10 +2581,10 @@ mod tests {
 
     use super::{
         baseline_from_session, codex_active_model_dialog, codex_composer_draft,
-        codex_composer_starts_blank, codex_draft_to_stash, codex_vim_mode, live_model_selection, load_plugin,
-        redact_internal_values, selected_option_matches, strip_ansi, valid_plugin_id,
-        valid_version_pattern, version_matches, wait_for_codex_vim_mode, BaselineState,
-        CodexVimMode, LiveModelSelection,
+        codex_composer_starts_blank, codex_draft_to_stash, codex_vim_mode, live_model_selection,
+        load_plugin, navigate_codex_menu, redact_internal_values, selected_codex_option,
+        strip_ansi, valid_plugin_id, valid_version_pattern, version_matches,
+        wait_for_codex_vim_mode, BaselineState, CodexVimMode, LiveModelSelection,
     };
 
     #[test]
@@ -2667,11 +2671,65 @@ actions:
 
     #[test]
     fn selected_option_requires_a_selected_marker() {
-        assert!(selected_option_matches("› 1. gpt-5.6-luna", "gpt-5.6-luna"));
-        assert!(!selected_option_matches(
-            "  1. gpt-5.6-luna",
-            "gpt-5.6-luna"
-        ));
+        assert_eq!(
+            selected_codex_option("› 1. gpt-5.6-luna").as_deref(),
+            Some("gpt-5.6-luna")
+        );
+        assert_eq!(selected_codex_option("  1. gpt-5.6-luna"), None);
+        assert_eq!(
+            selected_codex_option("> 6. More reasoning…   Max and Ultra").as_deref(),
+            Some("more-reasoning")
+        );
+    }
+
+    #[tokio::test]
+    async fn codex_selects_astra_xhigh_once_per_redraw() {
+        let mut frames = [
+            "Select Model and Effort\n› 2. GPT-6.2 Astra (current)  Previous generation",
+            "Select Model and Effort\n› 2. GPT-6.2 Astra (current)  Previous generation",
+            "Select Model and Effort\n› 1. GPT-6.3 Astra          Our most capable model.",
+            "Select Reasoning Level for GPT-6.3 Astra\n› 3. High  Greater reasoning depth",
+            "Select Reasoning Level for GPT-6.3 Astra\n› 4. Extra high  Extra high reasoning depth",
+        ]
+        .into_iter();
+        let mut keys = Vec::new();
+        for target in ["gpt-6.3-astra", super::effort_label("xhigh")] {
+            navigate_codex_menu(
+                target,
+                &CancellationToken::new(),
+                || Ok(frames.next().unwrap().to_string()),
+                |key| {
+                    keys.push(key.to_string());
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(keys, ["Down", "Enter", "Down", "Enter"]);
+    }
+
+    #[tokio::test]
+    async fn codex_stops_when_the_picker_wraps_without_an_exact_match() {
+        let mut rows = ["GPT-6.3 Astra", "GPT-6.2 Astra", "GPT-6.3 Astra"].into_iter();
+        let mut keys = Vec::new();
+        let result = navigate_codex_menu(
+            "gpt-6.3",
+            &CancellationToken::new(),
+            || {
+                Ok(format!(
+                    "Select Model and Effort\n› 1. {}",
+                    rows.next().unwrap()
+                ))
+            },
+            |key| {
+                keys.push(key.to_string());
+                Ok(())
+            },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(keys, ["Down", "Down"]);
     }
 
     #[test]
@@ -2688,10 +2746,10 @@ actions:
         let picker = "  Select Model and Effort\n\n  9. GPT-5.6-Terra  Legacy model\n›     GPT-5.6-Luna  Legacy fast model";
 
         assert!(codex_active_model_dialog(picker));
-        assert!(selected_option_matches(
-            "›     GPT-5.6-Luna  Legacy fast model",
-            "gpt-5.6-luna"
-        ));
+        assert_eq!(
+            selected_codex_option("›     GPT-5.6-Luna  Legacy fast model").as_deref(),
+            Some("gpt-5.6-luna")
+        );
         assert!(codex_active_model_dialog(&format!(
             "{picker}\n      GPT-5.5  Legacy model\n›     GPT-5.4  Legacy model"
         )));
@@ -2866,6 +2924,24 @@ actions:
             Ok(Some("keep this draft".into()))
         );
         assert!(codex_draft_to_stash(idle_with_draft, true).is_err());
+    }
+
+    #[test]
+    fn codex_footer_preserves_the_model_family() {
+        for footer in [
+            "GPT-6.3 Astra xhigh · Context 100% left",
+            "GPT-6.3 Astra xhigh",
+            "GPT-6.3-Astra xhigh · Context 100% left",
+        ] {
+            let screen = format!("› Ask Codex to do anything\n\n  {footer}\n");
+            assert_eq!(
+                live_model_selection(&screen),
+                Some(LiveModelSelection {
+                    model: "gpt-6.3-astra".into(),
+                    effort: Some("xhigh".into()),
+                })
+            );
+        }
     }
 
     #[test]
