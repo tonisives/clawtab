@@ -530,6 +530,7 @@ impl AgentPluginRuntime {
         result
     }
 
+    #[allow(clippy::too_many_lines)]
     pub async fn host_call(
         &self,
         token: &str,
@@ -1300,6 +1301,7 @@ fn valid_plugin_id(value: &str) -> bool {
         })
 }
 
+#[allow(clippy::too_many_lines)]
 async fn run_plugin_process(
     spec: &ExecutionSpec,
     host: &HostRun,
@@ -2263,10 +2265,10 @@ fn draft_to_stash(
 }
 
 fn codex_draft_to_stash(screen: &str, tracked_working: bool) -> Result<Option<String>, String> {
-    if codex_active_model_dialog(&screen) {
+    if codex_active_model_dialog(screen) {
         return Err("Codex already has a model dialog open".into());
     }
-    let draft = codex_composer_draft(&screen)
+    let draft = codex_composer_draft(screen)
         .ok_or_else(|| "Codex composer is not available".to_string())?
         .trim_end()
         .to_string();
@@ -2480,7 +2482,7 @@ async fn prepare_codex_model_recovery(
                         "/model".chars().count(),
                     )?;
                 }
-                Some(draft) if draft.is_empty() => return Ok(()),
+                Some("") => return Ok(()),
                 Some(_) => {
                     return Err("Codex composer changed while recovering the model switch".into());
                 }

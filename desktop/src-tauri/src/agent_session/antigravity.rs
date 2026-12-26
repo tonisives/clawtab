@@ -46,8 +46,8 @@ pub(super) fn resolve_session_info(
             created_at: Option<String>,
         }
 
-        for line in reader.lines().flatten() {
-            if let Ok(parsed) = serde_json::from_str::<TranscriptLine>(&line) {
+        for line in reader.split(b'\n').map_while(Result::ok) {
+            if let Ok(parsed) = serde_json::from_slice::<TranscriptLine>(&line) {
                 if parsed.msg_type == "USER_INPUT" {
                     if let Some(mut content) = parsed.content {
                         if content.contains("<USER_REQUEST>") {
@@ -129,19 +129,17 @@ fn find_conversation_id_by_pid(pid: &str) -> Option<String> {
         }
     }
 
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
 
     for (_, path) in files {
         if let Ok(file) = fs::File::open(&path) {
             use std::io::{BufRead, BufReader};
             let reader = BufReader::new(file);
-            for line in reader.lines().flatten() {
-                let tokens: Vec<&str> = line.split_whitespace().collect();
-                if tokens.len() >= 3 {
-                    if tokens[2] == pid {
-                        if let Some(uuid) = extract_uuid(&line) {
-                            return Some(uuid);
-                        }
+            for line in reader.split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                if line.split_whitespace().nth(2) == Some(pid) {
+                    if let Some(uuid) = extract_uuid(&line) {
+                        return Some(uuid);
                     }
                 }
             }

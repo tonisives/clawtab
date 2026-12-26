@@ -7,7 +7,7 @@ pub enum TerminalApp {
     WezTerm,
     ITerm,
     Ghostty,
-    TerminalApp,
+    AppleTerminal,
 }
 
 /// Detect running terminal emulators via process list
@@ -31,7 +31,7 @@ pub fn detect_terminal() -> TerminalApp {
     } else if procs.contains("iTerm") {
         TerminalApp::ITerm
     } else {
-        TerminalApp::TerminalApp
+        TerminalApp::AppleTerminal
     }
 }
 
@@ -64,7 +64,7 @@ pub fn open_in_terminal(cmd: &str) -> Result<(), String> {
                 .spawn()
                 .map_err(|e| format!("Failed to open Ghostty: {}", e))?;
         }
-        TerminalApp::ITerm | TerminalApp::TerminalApp => {
+        TerminalApp::ITerm | TerminalApp::AppleTerminal => {
             // Use osascript for macOS native terminals
             let app_name = if terminal == TerminalApp::ITerm {
                 "iTerm"

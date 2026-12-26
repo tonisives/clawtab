@@ -187,6 +187,7 @@ impl EventSink for IpcBroadcastEventSink {
 /// each IpcEvent to the Tauri frontend via `app_handle.emit`. Reconnects on
 /// disconnect.
 #[cfg(feature = "desktop")]
+#[allow(clippy::too_many_lines)]
 pub async fn run_daemon_event_subscription(
     app_handle: tauri::AppHandle,
     jobs_config: std::sync::Arc<parking_lot::Mutex<crate::config::jobs::JobsConfig>>,

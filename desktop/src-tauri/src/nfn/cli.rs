@@ -35,6 +35,7 @@ fn update_command(args: &[String]) -> Result<NfnCommand, String> {
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn message(args: &[String]) -> Result<Value, String> {
     if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
         return Ok(json!({"usage":[
@@ -164,6 +165,7 @@ pub async fn message(args: &[String]) -> Result<Value, String> {
     }
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 fn parse_message(args: &[String]) -> Result<(NfnRequest, bool, Option<u64>), String> {
     let mut text = Vec::new();
     let mut flags: std::collections::HashMap<&str, Vec<&str>> = Default::default();
@@ -393,7 +395,10 @@ async fn submit(
         )?;
     }
     request.validate()?;
-    let record = call(NfnCommand::Send { request }).await?;
+    let record = call(NfnCommand::Send {
+        request: Box::new(request),
+    })
+    .await?;
     if waits {
         wait(record["id"].as_str().ok_or("Missing message ID")?, timeout).await
     } else {
@@ -425,6 +430,7 @@ fn parse_delay(value: &str, timestamp: i64) -> Result<i64, String> {
         .ok_or_else(|| "Reminder time is out of range".into())
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub async fn run(args: &[String]) -> Result<Value, String> {
     if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
         return Ok(json!({"usage":[
@@ -485,7 +491,10 @@ pub async fn run(args: &[String]) -> Result<Value, String> {
                 return Err("--wait requires response_destination: result".into());
             }
             request.validate()?;
-            let record = call(NfnCommand::Send { request }).await?;
+            let record = call(NfnCommand::Send {
+                request: Box::new(request),
+            })
+            .await?;
             if waits {
                 wait(record["id"].as_str().ok_or("Missing request ID")?, timeout).await
             } else {

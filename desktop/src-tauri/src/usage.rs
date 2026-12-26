@@ -253,7 +253,7 @@ fn parse_antigravity_limit(lines: &[&str], needle: &str) -> Option<AntigravityLi
                     .trim_matches(|c: char| c == '(' || c == ')' || c == '.')
                     .trim()
                     .to_string();
-                (!trimmed.is_empty()).then(|| trimmed)
+                (!trimmed.is_empty()).then_some(trimmed)
             } else {
                 None
             };
@@ -1428,7 +1428,7 @@ fn zai_limit_percent(limit: &ZaiLimit) -> String {
         .unwrap_or_else(|| "n/a".to_string())
 }
 
-fn zai_limit_label<'a>(limit: &ZaiLimit, fallback: &'a str) -> String {
+fn zai_limit_label(limit: &ZaiLimit, fallback: &str) -> String {
     match limit.window_minutes() {
         Some(300) => "Session".to_string(),
         Some(10080) => "Week".to_string(),
@@ -1493,9 +1493,7 @@ fn epoch_millis_to_seconds(epoch_millis: i64) -> i64 {
 }
 
 fn format_numberish(value: f64) -> String {
-    if (value.fract()).abs() < f64::EPSILON {
-        format_compact_number(value)
-    } else if value.abs() >= 1000.0 {
+    if value.fract().abs() < f64::EPSILON || value.abs() >= 1000.0 {
         format_compact_number(value)
     } else {
         format!("{:.2}", value)

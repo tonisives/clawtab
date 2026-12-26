@@ -318,6 +318,7 @@ async fn preflight(
     )
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn execute(request: HostRequest, ctx: &JobContext) -> Result<Value, String> {
     match request {
         HostRequest::MoveTargets => {
@@ -804,6 +805,7 @@ async fn complete(record: &mut MoveRecord, ctx: &JobContext) -> Result<(), Strin
     Err("Original execution has not stopped; check the handoff again".into())
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 async fn run_move(record: &mut MoveRecord, ctx: &JobContext) -> Result<(), String> {
     if record.state == "restoring" {
         let final_state = if cancelled(&record.operation_id) {
@@ -1067,6 +1069,7 @@ async fn run_move(record: &mut MoveRecord, ctx: &JobContext) -> Result<(), Strin
 pub async fn receive_peer(value: &Value, ctx: &JobContext) -> Result<(), String> {
     peer::receive(value, ctx).await
 }
+#[allow(clippy::too_many_lines)]
 async fn peer_execute(sender: &str, request: Value, ctx: &JobContext) -> Result<Value, String> {
     security::trusted_machine(sender)?;
     let action = request["action"].as_str().ok_or("Invalid peer action")?;
@@ -1303,6 +1306,7 @@ fn stop_target(id: &str, setup_only: bool) -> Result<Value, String> {
         .join(id);
     stop_target_in(directory, setup_only)
 }
+#[allow(clippy::too_many_lines)]
 fn stop_target_in(directory: PathBuf, setup_only: bool) -> Result<Value, String> {
     let lock = crate::local_transport::open_private(
         &directory.join("move-worker.lock"),

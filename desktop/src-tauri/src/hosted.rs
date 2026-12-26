@@ -88,13 +88,11 @@ impl LockedState {
                 return false;
             }
             match entry.pane.as_deref() {
-                Some(pane) => match crate::terminal_backend::pane_process_state(pane) {
-                    Ok(
-                        crate::terminal_backend::PaneProcessState::Exited(_)
-                        | crate::terminal_backend::PaneProcessState::Missing,
-                    ) => false,
-                    _ => true,
-                },
+                Some(pane) => !matches!(
+                    crate::terminal_backend::pane_process_state(pane),
+                    Ok(crate::terminal_backend::PaneProcessState::Exited(_)
+                        | crate::terminal_backend::PaneProcessState::Missing)
+                ),
                 None => {
                     process_alive(entry.owner) && entry.owner_start == process_start(entry.owner)
                 }
@@ -311,6 +309,8 @@ pub fn session_count() -> Option<usize> {
 }
 
 #[cfg(unix)]
+// The field types differ between systems.
+#[allow(clippy::unnecessary_cast)]
 fn storage_usage() -> Option<u64> {
     let home = dirs::home_dir()?;
     use std::os::unix::ffi::OsStrExt;

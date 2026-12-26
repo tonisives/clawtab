@@ -28,6 +28,7 @@ pub(super) struct SpawnArgs<'a> {
 /// Create the tmux window, send the agent command, tag the pane, and optionally
 /// move the window to an aerospace workspace. Returns the same shape callers
 /// expect from per-type executors so they can `return spawn_agent_pane(...).await`.
+#[allow(clippy::too_many_lines)]
 pub(super) async fn spawn_agent_pane(
     args: SpawnArgs<'_>,
 ) -> Result<(Option<i32>, String, String, Option<TmuxHandle>), String> {
@@ -379,6 +380,7 @@ async fn move_to_aerospace_workspace(tmux_session: &str, window_name: &str, work
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn spawn_managed(
     args: SpawnArgs<'_>,
 ) -> Result<(Option<i32>, String, String, Option<TmuxHandle>), String> {

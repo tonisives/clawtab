@@ -130,15 +130,14 @@ fn shortcut_binding_to_accelerator(binding: &str) -> Option<String> {
         return None;
     }
 
-    let mut parts = trimmed
+    let parts = trimmed
         .split('+')
         .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .peekable();
+        .filter(|part| !part.is_empty());
     let mut normalized: Vec<String> = Vec::new();
     let mut key: Option<String> = None;
 
-    while let Some(part) = parts.next() {
+    for part in parts {
         let lower = part.to_ascii_lowercase();
         match lower.as_str() {
             "meta" | "cmd" | "command" => normalized.push("CmdOrCtrl".to_string()),
@@ -454,13 +453,13 @@ fn setup_macos_window(app: &mut tauri::App) {
     {
         let state = app.state::<AppState>();
         let hide_titlebar = state.settings.lock().hide_titlebar;
-        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        app.set_activation_policy(tauri::ActivationPolicy::Regular);
         if hide_titlebar {
             if let Some(window) = app.get_webview_window("settings") {
                 let _ = window.set_title_bar_style(tauri::TitleBarStyle::Overlay);
             }
         }
-        macos_window::make_standard_tileable_window(&app.handle(), "settings");
+        macos_window::make_standard_tileable_window(app.handle(), "settings");
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -521,6 +520,7 @@ fn dispatch_desktop_ipc(
 }
 
 #[cfg(feature = "desktop")]
+#[allow(clippy::too_many_lines)]
 fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
     let pkg_info = app.package_info();
     let config = app.config();
@@ -645,7 +645,7 @@ fn register_settings_close_hide(app: &tauri::App) {
         settings_window.on_window_event(move |event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                focus::suspend_if_enabled(&window.app_handle(), "window close");
+                focus::suspend_if_enabled(window.app_handle(), "window close");
                 let _ = window.hide();
             }
         });

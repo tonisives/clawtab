@@ -239,7 +239,8 @@ fn first_match_snippet(path: &Path, query: &str) -> Option<String> {
     let f = fs::File::open(path).ok()?;
     let reader = BufReader::new(f);
     let q = query.to_lowercase();
-    for line in reader.lines().flatten() {
+    for line in reader.split(b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line);
         if !line.to_lowercase().contains(&q) {
             continue;
         }
@@ -300,7 +301,7 @@ pub async fn search_claude_history(
         .into_iter()
         .map(|p| (p.clone(), mtime_ms(&p)))
         .collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by_key(|(_, modified)| std::cmp::Reverse(*modified));
 
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut hits: Vec<HistoryHit> = Vec::with_capacity(cap);

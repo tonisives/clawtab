@@ -15,6 +15,7 @@ use super::PtyManager;
 /// Orchestrate the full spawn flow: reuse existing viewer if alive, otherwise
 /// capture the pane, create a view session, attach a PTY, wire up the reader
 /// thread, and register a fresh `PaneViewer`.
+#[allow(clippy::too_many_lines)]
 pub(super) fn run(
     manager: &mut PtyManager,
     pane_id: &str,

@@ -251,5 +251,5 @@ fn ends_with_newline(path: &std::path::Path, len: u64) -> bool {
         && std::fs::File::open(path).is_ok_and(|mut file| {
             file.seek(SeekFrom::Start(len - 1)).is_ok() && file.read_exact(&mut last).is_ok()
         })
-        && last == [b'\n']
+        && last == *b"\n"
 }

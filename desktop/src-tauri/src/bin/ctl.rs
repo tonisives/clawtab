@@ -327,6 +327,7 @@ fn print_agent_action_run(run: clawtab_protocol::AgentActionRun) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle_agent_action_command(args: &[String]) {
     let command = args.get(1).map(String::as_str).unwrap_or("");
     let ipc_command = if command == "actions" {
@@ -431,6 +432,7 @@ async fn handle_agent_action_command(args: &[String]) {
     }
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 async fn handle_plugin_command(args: &[String]) {
     let plugin_name = args.get(2).map(String::as_str).unwrap_or_else(|| {
         print_plugin_usage();
@@ -706,6 +708,7 @@ fn require_job_reference(args: &[String], command: &str) -> String {
 }
 
 #[tokio::main(flavor = "current_thread")]
+#[allow(clippy::too_many_lines)]
 async fn main() {
     let raw_args: Vec<String> = env::args().collect();
     if raw_args
@@ -1859,6 +1862,7 @@ fn exit_error(msg: &str) -> ! {
     std::process::exit(1);
 }
 
+#[allow(clippy::too_many_lines)]
 async fn save_pane_display_name(pane_id: &str, display_name: Option<String>) -> Result<(), String> {
     let title = display_name.as_deref().unwrap_or("");
     if clawtab_lib::managed::is_managed(pane_id) {
@@ -1954,6 +1958,7 @@ async fn save_pane_display_name(pane_id: &str, display_name: Option<String>) -> 
     settings.save()
 }
 
+#[allow(clippy::too_many_lines)]
 async fn generate_pane_title(pane_id: &str) -> Result<String, String> {
     use clawtab_lib::agent_session::{ProcessProvider, ProcessSnapshot};
 
@@ -2227,6 +2232,7 @@ fn restore_command_for_provider(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle_move_command(args: &[String]) -> Result<serde_json::Value, String> {
     use clawtab_protocol::HostRequest;
     use serde_json::{json, Value};

@@ -309,6 +309,7 @@ fn write_cli_help(out: &mut String) {
 /// When `target_dir` is provided, the agent runs in that directory instead of the
 /// default agent dir. The job name/slug become `agent-<folder>` so multiple
 /// per-folder agents can coexist.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn build_agent_job(
     prompt: &str,
     chat_id: Option<i64>,

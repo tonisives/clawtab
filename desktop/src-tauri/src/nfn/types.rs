@@ -358,6 +358,7 @@ impl NfnRequest {
         matches!(self.message_kind(), "question" | "approval")
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), String> {
         if let Some(due) = self.deliver_at {
             if !self.data.is_object() {
@@ -645,7 +646,7 @@ pub enum NfnCommand {
         cwd: String,
     },
     Send {
-        request: NfnRequest,
+        request: Box<NfnRequest>,
     },
     Update {
         id: String,

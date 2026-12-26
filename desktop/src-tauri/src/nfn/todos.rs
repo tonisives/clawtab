@@ -93,7 +93,7 @@ pub fn parse(note: &str) -> Vec<Todo> {
         };
         let bytes = rest.as_bytes();
         if bytes.len() < 3
-            || ![b' ', b'x', b'X'].contains(&bytes[0])
+            || !b" xX".contains(&bytes[0])
             || bytes[1] != b']'
             || bytes[2] != b' '
         {
@@ -156,8 +156,8 @@ fn snapshot_links(links: &Links) -> Result<Value, String> {
     if links.note.as_os_str().is_empty() {
         return Ok(json!({"items":[],"linked":false}));
     }
-    let (_, mut items) = read_items(&links)?;
-    let agents = mappings(&links);
+    let (_, mut items) = read_items(links)?;
+    let agents = mappings(links);
     let mut parents: Vec<Todo> = Vec::new();
     for item in &mut items {
         while parents

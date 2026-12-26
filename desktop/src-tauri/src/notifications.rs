@@ -258,15 +258,14 @@ impl Notifier for IpcNotifier {
 }
 
 /// Deduplication state for question notifications.
+#[derive(Default)]
 pub struct NotificationState {
     notified_question_ids: HashSet<String>,
 }
 
 impl NotificationState {
     pub fn new() -> Self {
-        Self {
-            notified_question_ids: HashSet::new(),
-        }
+        Self::default()
     }
 }
 

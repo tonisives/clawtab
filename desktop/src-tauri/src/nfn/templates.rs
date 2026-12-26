@@ -88,6 +88,7 @@ pub fn parse(yaml: &str) -> Result<NfnTemplate, String> {
     Ok(template)
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn builtins() -> Vec<NfnTemplate> {
     [
         (

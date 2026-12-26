@@ -69,6 +69,7 @@ pub struct HookEventV1 {
 }
 
 impl HookEventV1 {
+    #[allow(clippy::too_many_lines)]
     pub fn from_provider_payload(
         provider: ProcessProvider,
         event: &str,

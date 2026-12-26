@@ -102,8 +102,8 @@ fn is_job_file(path: &Path) -> bool {
     {
         return false;
     }
-    match path.file_name().and_then(|n| n.to_str()) {
-        Some("job.yaml") | Some("job.md") | Some("context.md") => true,
-        _ => false,
-    }
+    matches!(
+        path.file_name().and_then(|n| n.to_str()),
+        Some("job.yaml" | "job.md" | "context.md")
+    )
 }

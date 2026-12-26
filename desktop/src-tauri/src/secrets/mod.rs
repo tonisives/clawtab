@@ -28,6 +28,12 @@ pub struct SecretsManager {
     keychain: KeychainBackend,
 }
 
+impl Default for SecretsManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SecretsManager {
     pub fn new() -> Self {
         Self {

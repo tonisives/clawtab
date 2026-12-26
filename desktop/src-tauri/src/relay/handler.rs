@@ -19,6 +19,7 @@ use super::{job_to_remote, status_to_remote, RelayHandle};
 
 /// Handle a message received from the relay server (forwarded from a mobile client).
 /// Returns a JSON response string to send back, or None.
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 pub async fn handle_incoming(
     text: &str,
     jobs_config: &Arc<Mutex<JobsConfig>>,
@@ -216,6 +217,7 @@ fn command_pane(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn handle_managed_terminal(raw: &serde_json::Value, ctx: &JobContext) -> Option<String> {
     use crate::managed::{self, Request, Response, Size};
     let pane = command_pane(raw, &ctx.job_status.lock())?;
@@ -512,6 +514,7 @@ fn dispatch_agent_action_msg(msg: &ClientMessage, ctx: &JobContext) -> Option<De
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn dispatch_job_msg(
     msg: &ClientMessage,
     jobs_config: &Arc<Mutex<JobsConfig>>,
@@ -691,6 +694,7 @@ async fn dispatch_job_msg(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn dispatch_process_msg(
     msg: &ClientMessage,
     ctx: &JobContext,
@@ -1634,6 +1638,7 @@ fn create_job(
     Ok(())
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 fn update_job(
     name: &str,
     update: &clawtab_protocol::JobUpdate,

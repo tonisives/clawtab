@@ -7,7 +7,7 @@ pub struct KeychainBackend {
 }
 
 impl KeychainBackend {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut backend = Self {
             cache: HashMap::new(),
         };

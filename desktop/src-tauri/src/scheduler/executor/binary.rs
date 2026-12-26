@@ -15,6 +15,7 @@ use super::binary_session;
 
 const MAX_CAPTURED_OUTPUT_BYTES: usize = 1024 * 1024;
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) async fn execute_binary_job(
     job: &Job,
     run_id: &str,

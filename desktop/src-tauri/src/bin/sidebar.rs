@@ -290,6 +290,7 @@ async fn open_folder(app: &mut App) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn draw(f: &mut Frame, app: &mut App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)

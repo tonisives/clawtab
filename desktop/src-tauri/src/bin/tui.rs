@@ -132,6 +132,7 @@ async fn refresh_data(app: &mut App) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle_key(app: &mut App, key: KeyCode) {
     match key {
         KeyCode::Char('q') | KeyCode::Esc => {

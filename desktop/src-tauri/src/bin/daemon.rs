@@ -57,6 +57,7 @@ fn acquire_daemon_instance_guard() -> Result<Option<DaemonInstanceGuard>, String
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn main() {
     // Unset TMUX so child tmux commands connect to the default server,
     // not a nested server this process may have been launched from.
@@ -537,6 +538,7 @@ fn rename_pane(
     Ok(())
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_arguments, clippy::too_many_lines)]
 async fn handle_ipc_command(
     jobs_config: &Arc<Mutex<JobsConfig>>,
     relay_sub_required: &Arc<Mutex<bool>>,
@@ -921,18 +923,19 @@ async fn handle_ipc_command(
             pane_id,
             model,
             effort,
-        } => match {
+        } => {
             let tracked_working = agent_activity
                 .lock()
                 .iter()
                 .any(|item| item.pane_id == pane_id && item.working);
-            clawtab_lib::agent_plugins::runtime()
+            match clawtab_lib::agent_plugins::runtime()
                 .set_codex_model(pane_id, model, effort, tracked_working)
                 .await
-        } {
-            Ok(()) => IpcResponse::Ok,
-            Err(error) => IpcResponse::Error(error),
-        },
+            {
+                Ok(()) => IpcResponse::Ok,
+                Err(error) => IpcResponse::Error(error),
+            }
+        }
         IpcCommand::ListInstalledPlugins => IpcResponse::InstalledPlugins(
             clawtab_lib::agent_plugins::runtime().list_installed_plugins(),
         ),

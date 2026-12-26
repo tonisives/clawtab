@@ -78,9 +78,9 @@ struct Channel {
     source: String,
     used: Instant,
 }
-static OUTBOUND: LazyLock<
-    parking_lot::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<Option<Channel>>>>>,
-> = LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
+type SharedChannel = std::sync::Arc<tokio::sync::Mutex<Option<Channel>>>;
+static OUTBOUND: LazyLock<parking_lot::Mutex<HashMap<String, SharedChannel>>> =
+    LazyLock::new(|| parking_lot::Mutex::new(HashMap::new()));
 async fn connect(ctx: &JobContext, target: &str) -> Result<Channel, String> {
     let identity = Identity::load()?;
     let source = security::machine_id()?;
@@ -241,6 +241,7 @@ fn decode(value: &Value) -> Result<Vec<u8>, String> {
     }
     B64.decode(text).map_err(|_| "Invalid secure frame".into())
 }
+#[allow(clippy::too_many_lines)]
 pub async fn receive(value: &Value, ctx: &JobContext) -> Result<(), String> {
     if value["type"] == "secure_roster_result" {
         if let Some(id) = value["id"].as_str() {

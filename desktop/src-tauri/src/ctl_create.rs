@@ -120,6 +120,7 @@ fn parse_args(args: &[String]) -> Result<CreateInput, String> {
     Ok(input)
 }
 
+#[allow(clippy::too_many_lines)]
 fn interactive() -> Result<Option<CreateInput>, String> {
     let mut input = CreateInput::default();
     let mut fields = [

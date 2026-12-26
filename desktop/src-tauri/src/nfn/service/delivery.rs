@@ -82,6 +82,7 @@ impl Service {
         handle.send_message(&clawtab_protocol::DesktopMessage::MessagesChanged { records });
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn dispatch_pending(&self) {
         let Ok(_guard) = self.mutation.try_lock() else {
             return;

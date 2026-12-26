@@ -13,32 +13,22 @@ pub enum JobType {
     Job,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum TelegramLogMode {
     Off,
+    #[default]
     OnPrompt,
     Always,
 }
 
-impl Default for TelegramLogMode {
-    fn default() -> Self {
-        Self::OnPrompt
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum NotifyTarget {
+    #[default]
     None,
     Telegram,
     App,
-}
-
-impl Default for NotifyTarget {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 /// Per-job notification flags shared by the configured notification targets.
@@ -466,7 +456,7 @@ impl JobsConfig {
         let jobs_dir = Self::jobs_dir().ok_or("Could not determine config directory")?;
         let slug = if job.slug.is_empty() {
             derive_slug(
-                &job.folder_path.as_deref().unwrap_or(&job.name),
+                job.folder_path.as_deref().unwrap_or(&job.name),
                 job.job_id.as_deref(),
                 jobs,
             )
@@ -560,7 +550,7 @@ impl JobsConfig {
         for mut job in legacy.jobs {
             migrate_agent_selection(&mut job);
             let slug = derive_slug(
-                &job.folder_path.as_deref().unwrap_or(&job.name),
+                job.folder_path.as_deref().unwrap_or(&job.name),
                 job.job_id.as_deref(),
                 &temp_jobs,
             );

@@ -102,10 +102,7 @@ fn template_watcher(
 impl Service {
     fn recover_job_sessions(&self) {
         let mut offset = 0;
-        loop {
-            let Ok(records) = self.store.list(offset) else {
-                break;
-            };
+        while let Ok(records) = self.store.list(offset) {
             if records.is_empty() {
                 break;
             }
@@ -133,6 +130,7 @@ impl Service {
         }
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
     pub async fn run(self: Arc<Self>) {
         use notify::Watcher;
         {
@@ -637,6 +635,7 @@ impl Service {
         Ok(value)
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
     async fn execute_inner(&self, command: NfnCommand) -> Result<Value, String> {
         match command {
             NfnCommand::Scheduled { offset } => {
@@ -984,15 +983,15 @@ impl Service {
                     .source
                     .pane_id
                     .ok_or("This request has no agent")?;
-                match ipc::send_command(ipc::IpcCommand::SetCodexModel {
-                    pane_id: pane,
-                    model,
-                    effort,
-                })
-                .await?
+                if let ipc::IpcResponse::Error(error) =
+                    ipc::send_command(ipc::IpcCommand::SetCodexModel {
+                        pane_id: pane,
+                        model,
+                        effort,
+                    })
+                    .await?
                 {
-                    ipc::IpcResponse::Error(error) => return Err(error),
-                    _ => {}
+                    return Err(error);
                 }
                 return Ok(json!({"ok":true}));
             }
@@ -1196,7 +1195,7 @@ impl Service {
                     return Err("agent_message requires a running supported agent".into());
                 }
                 prepare_reminder(&mut request, now())?;
-                let (record, created) = self.store.send(request, None)?;
+                let (record, created) = self.store.send(*request, None)?;
                 if created {
                     self.announce(&record);
                 }
@@ -1340,6 +1339,7 @@ impl Service {
         self.store.save(&mut updated)
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn open_saved_session(
         &self,
         record: &NfnRecord,
@@ -1509,6 +1509,7 @@ impl Service {
         Err("The session is still starting. Your reply has not been sent; try again when it is ready".into())
     }
 
+    #[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
     async fn respond(
         &self,
         id: &str,
@@ -2333,6 +2334,7 @@ pub fn resolve_source(pane: &str, client_tty: Option<String>) -> Result<NfnSourc
     resolve_source_at(pane, client_tty, None)
 }
 
+#[allow(clippy::too_many_lines)]
 fn resolve_source_at(
     pane: &str,
     client_tty: Option<String>,

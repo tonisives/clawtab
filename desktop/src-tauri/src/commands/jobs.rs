@@ -68,7 +68,7 @@ pub fn save_job(app: tauri::AppHandle, state: State<AppState>, job: Job) -> Resu
             job.slug = existing.slug.clone();
         } else {
             job.slug = crate::config::jobs::derive_slug(
-                &job.folder_path.as_deref().unwrap_or(&job.name),
+                job.folder_path.as_deref().unwrap_or(&job.name),
                 job.job_id.as_deref(),
                 &config.jobs,
             );
@@ -131,7 +131,7 @@ pub fn rename_job(
     new_job.slug = String::new();
     // Derive new slug
     new_job.slug = crate::config::jobs::derive_slug(
-        &new_job.folder_path.as_deref().unwrap_or(&new_job.name),
+        new_job.folder_path.as_deref().unwrap_or(&new_job.name),
         new_job.job_id.as_deref(),
         &config.jobs,
     );
@@ -885,11 +885,9 @@ pub fn ensure_agent_dir(settings: &AppSettings, jobs: &[Job]) {
     write_claude_settings(&agent_dir);
 
     // Clean up old files from previous formats
-    for old in &["CLAUDE.md"] {
-        let p = agent_dir.join(old);
-        if p.is_file() {
-            let _ = std::fs::remove_file(&p);
-        }
+    let old_context = agent_dir.join("CLAUDE.md");
+    if old_context.is_file() {
+        let _ = std::fs::remove_file(&old_context);
     }
     // Clean up old .cwt/ nested structure
     let old_cwt = agent_dir.join(".cwt");

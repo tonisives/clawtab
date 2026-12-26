@@ -525,10 +525,8 @@ fn find_label_column(line: &str, label: &str, start_col: usize) -> usize {
     // Find the label text in the line after start_col
     if let Some(pos) = line[start_col..].find(label) {
         start_col + pos
-    } else if let Some(pos) = line.find(label) {
-        pos
     } else {
-        0
+        line.find(label).unwrap_or_default()
     }
 }
 
@@ -762,7 +760,7 @@ fn find_yes_option(options: &[QuestionOption]) -> Option<String> {
 /// Runs the question detection loop. The idle path is intentionally conservative:
 /// question detection is expensive because it scans tmux panes and captures output,
 /// so we back off heavily when there are no active prompts to watch.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::cognitive_complexity, clippy::too_many_arguments, clippy::too_many_lines)]
 pub async fn question_detection_loop(
     settings: Arc<Mutex<AppSettings>>,
     jobs_config: Arc<Mutex<JobsConfig>>,
@@ -1092,6 +1090,7 @@ fn update_question_cache(
     update_question_cache_with_hooks(processes, question_cache, &HookRuntime::default())
 }
 
+#[allow(clippy::too_many_lines)]
 fn update_question_cache_with_hooks(
     processes: &[DetectedAgent],
     question_cache: &mut HashMap<String, CachedQuestion>,

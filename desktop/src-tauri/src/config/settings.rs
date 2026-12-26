@@ -146,22 +146,12 @@ pub struct RelaySettings {
     pub device_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TitleSummarySettings {
     pub provider: Option<ProcessProvider>,
     pub model: Option<String>,
     pub effort: Option<String>,
-}
-
-impl Default for TitleSummarySettings {
-    fn default() -> Self {
-        Self {
-            provider: None,
-            model: None,
-            effort: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

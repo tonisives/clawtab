@@ -87,6 +87,7 @@ pub(super) fn resolve_agent_effort(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn execute_job(
     job: &Job,
     ctx: &JobContext,

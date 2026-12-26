@@ -613,7 +613,7 @@ pub fn set_process_display_name(
     prune_empty_overrides(&mut overrides);
     let snapshot = overrides.clone();
     drop(overrides);
-    persist_process_overrides(&state, snapshot)
+    persist_process_overrides(state, snapshot)
 }
 
 #[tauri::command]
@@ -1005,8 +1005,7 @@ pub fn get_existing_pane_info(
     };
     let pane_title = parts
         .next()
-        .map(|value| normalize_optional_text(value.to_string()))
-        .flatten();
+        .and_then(|value| normalize_optional_text(value.to_string()));
     let pane_slug_tag = parts
         .next()
         .and_then(|value| normalize_optional_text(value.to_string()));

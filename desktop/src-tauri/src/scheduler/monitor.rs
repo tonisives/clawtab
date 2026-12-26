@@ -74,6 +74,7 @@ struct PollState {
     source_saved: bool,
 }
 
+#[allow(clippy::too_many_lines)]
 pub async fn monitor_pane(params: MonitorParams) {
     if params.resource_lease.is_some() || params.trigger_id.is_some() {
         let _ = std::process::Command::new("tmux")
@@ -316,6 +317,7 @@ pub(super) fn pane_completion(
     }
 }
 
+#[allow(clippy::cognitive_complexity, clippy::too_many_lines)]
 async fn monitor_until_exit(
     params: &MonitorParams,
     use_telegram: bool,
@@ -689,6 +691,7 @@ fn persist_run_status(
     crate::relay::push_status_update(&params.relay, &params.slug, &new_status);
 }
 
+#[allow(clippy::too_many_lines)]
 async fn notify_finish(
     params: &MonitorParams,
     use_telegram: bool,
@@ -821,13 +824,11 @@ pub(crate) fn save_log_file(
     agent_group: Option<&str>,
     retired_one_shot: bool,
 ) -> Option<std::path::PathBuf> {
-    let dir = match crate::config::config_dir() {
-        Some(d) => match agent_group {
-            Some(group) => crate::agent::agent_logs_dir(group),
-            None if retired_one_shot => d.join("run-logs").join(slug),
-            None => d.join("jobs").join(slug).join("logs"),
-        },
-        None => return None,
+    let config_dir = crate::config::config_dir()?;
+    let dir = match agent_group {
+        Some(group) => crate::agent::agent_logs_dir(group),
+        None if retired_one_shot => config_dir.join("run-logs").join(slug),
+        None => config_dir.join("jobs").join(slug).join("logs"),
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
         log::error!("Failed to create log dir {}: {}", dir.display(), e);

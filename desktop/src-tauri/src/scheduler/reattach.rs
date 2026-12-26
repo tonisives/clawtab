@@ -84,6 +84,7 @@ pub fn reattach_running_jobs(
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn reattach_retired_one_shot(
     run: &crate::history::RunRecord,
     pane_id: &str,

@@ -11,6 +11,7 @@ use super::params::{apply_params, collect_env_vars};
 use super::tmux_spawn::{spawn_agent_pane, SpawnArgs};
 use super::{resolve_agent_effort, resolve_agent_model, TmuxHandle};
 
+#[allow(clippy::too_many_lines)]
 pub(super) async fn execute_folder_job(
     job: &Job,
     run_title: &str,

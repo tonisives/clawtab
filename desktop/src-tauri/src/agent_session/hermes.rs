@@ -83,9 +83,7 @@ fn inline_kind(args: &[String]) -> Option<bool> {
 
 pub(crate) fn command_kind(command: &str) -> Option<bool> {
     let args: Vec<&str> = command.split_whitespace().collect();
-    let Some(first) = args.first() else {
-        return None;
-    };
+    let first = args.first()?;
     let program = basename(first).to_ascii_lowercase();
     let start = if matches!(program.as_str(), "hermes" | "hermes.exe") {
         1
@@ -303,8 +301,10 @@ fn profile_home(context: &ProcessContext, root: &Path) -> Option<PathBuf> {
     let active = std::fs::read_to_string(root.join("active_profile")).unwrap_or_default();
     let active = active.trim();
     if !active.is_empty() && active != "default" {
-        let mut context = ProcessContext::default();
-        context.args = vec!["--profile".into(), active.into()];
+        let context = ProcessContext {
+            args: vec!["--profile".into(), active.into()],
+            ..Default::default()
+        };
         return profile_home(&context, root);
     }
     Some(root.to_path_buf())
@@ -485,10 +485,12 @@ pub(super) fn resolve_session_info(
 }
 
 fn read_session(identity: &Identity) -> SessionInfo {
-    let mut info = SessionInfo::default();
     // Hermes creates the durable row lazily on the first turn. The view's
     // explicit identity is already authoritative after /new and before that.
-    info.session_id = Some(identity.session_id.clone());
+    let mut info = SessionInfo {
+        session_id: Some(identity.session_id.clone()),
+        ..Default::default()
+    };
     let profile = if identity
         .home
         .parent()

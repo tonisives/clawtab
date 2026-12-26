@@ -11,6 +11,7 @@ use crate::telegram::{
 
 use super::{agent, lock_or_log, AgentState};
 
+#[allow(clippy::cognitive_complexity)]
 pub(super) async fn handle_update(update: &Update, config: &TelegramConfig, state: &AgentState) {
     if handle_stored_message(update, config).await {
         return;

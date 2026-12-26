@@ -81,6 +81,7 @@ async fn pair_machine(args: &[String]) -> Result<(), String> {
     Err("pairing timed out; run setup again".into())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn enroll_rental(path: &str, args: &[String]) -> Result<(), String> {
     let contents = std::fs::read(path).map_err(|_| "could not read enrollment file")?;
     let config: Value = serde_json::from_slice(&contents).map_err(|_| "invalid enrollment file")?;

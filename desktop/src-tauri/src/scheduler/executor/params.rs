@@ -64,13 +64,13 @@ pub(super) fn collect_env_vars(
         vars.push((key.clone(), value.clone()));
     }
 
-    if !vars.iter().any(|(k, _)| k == "TELEGRAM_BOT_TOKEN") {
-        if job.notify_target == NotifyTarget::Telegram || is_agent {
-            let s = settings.lock();
-            if let Some(ref tg) = s.telegram {
-                if !tg.bot_token.is_empty() {
-                    vars.push(("TELEGRAM_BOT_TOKEN".to_string(), tg.bot_token.clone()));
-                }
+    if !vars.iter().any(|(k, _)| k == "TELEGRAM_BOT_TOKEN")
+        && (job.notify_target == NotifyTarget::Telegram || is_agent)
+    {
+        let s = settings.lock();
+        if let Some(ref tg) = s.telegram {
+            if !tg.bot_token.is_empty() {
+                vars.push(("TELEGRAM_BOT_TOKEN".to_string(), tg.bot_token.clone()));
             }
         }
     }

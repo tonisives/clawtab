@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::collections::HashMap;
 use std::fs;
 use std::io::BufRead;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -856,11 +856,11 @@ fn read_codex_rollout(path: &PathBuf, include_messages: bool) -> CachedRollout {
     cached
 }
 
-fn read_codex_rollout_selection(path: &PathBuf) -> (Option<String>, Option<String>) {
+fn read_codex_rollout_selection(path: &Path) -> (Option<String>, Option<String>) {
     type Selection = (Option<String>, Option<String>);
     static CACHE: OnceLock<LatestJsonlCache<PathBuf, Selection>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    read_latest_jsonl_cached(cache, path.clone(), path, |value| {
+    read_latest_jsonl_cached(cache, path.to_path_buf(), path, |value| {
         if value.get("type")?.as_str()? != "turn_context" {
             return None;
         }
@@ -977,26 +977,18 @@ fn read_codex_rollout_messages(path: &PathBuf) -> (Option<String>, Option<String
             })
             .and_then(normalize_optional_str);
 
-        if value.get("type").and_then(|v| v.as_str()) == Some("event_msg")
-            && value
+        let payload_text = |key| {
+            value
                 .get("payload")
-                .and_then(|payload| payload.get("type"))
+                .and_then(|payload| payload.get(key))
                 .and_then(|v| v.as_str())
-                == Some("user_message")
-        {
-            if first.is_none() {
-                first = text.clone();
-            }
-            if text.is_some() {
-                last = text;
-            }
-        } else if value.get("type").and_then(|v| v.as_str()) == Some("response_item")
-            && value
-                .get("payload")
-                .and_then(|payload| payload.get("role"))
-                .and_then(|v| v.as_str())
-                == Some("user")
-        {
+        };
+        let from_user = match value.get("type").and_then(|v| v.as_str()) {
+            Some("event_msg") => payload_text("type") == Some("user_message"),
+            Some("response_item") => payload_text("role") == Some("user"),
+            _ => false,
+        };
+        if from_user {
             if first.is_none() {
                 first = text.clone();
             }

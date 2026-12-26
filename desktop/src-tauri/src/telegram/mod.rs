@@ -462,14 +462,14 @@ pub fn strip_ansi(s: &str) -> String {
             if chars.peek() == Some(&'[') {
                 chars.next();
                 while let Some(&ch) = chars.peek() {
-                    if ch >= '\x20' && ch <= '\x3f' {
+                    if ('\x20'..='\x3f').contains(&ch) {
                         chars.next();
                     } else {
                         break;
                     }
                 }
                 if let Some(&ch) = chars.peek() {
-                    if ch >= '\x40' && ch <= '\x7e' {
+                    if ('\x40'..='\x7e').contains(&ch) {
                         chars.next();
                     }
                 }
@@ -507,7 +507,7 @@ fn split_message(text: &str) -> Vec<String> {
             .unwrap_or(MAX_MESSAGE_LEN);
 
         chunks.push(remaining[..split_at].to_string());
-        remaining = &remaining[split_at..].trim_start_matches('\n');
+        remaining = remaining[split_at..].trim_start_matches('\n');
     }
 
     chunks
