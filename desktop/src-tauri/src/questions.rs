@@ -3702,6 +3702,7 @@ $ curl -s https://boards-api.greenhouse.io/v1/boards/slack/jobs | sed -n '1,40p'
             state: HookAgentState::Idle,
             attention: None,
             updated_at_ms: 1,
+            waiting_on_background: false,
         };
         let owner = super::completions::ProcessIdentity::for_tests("42");
         let capture = PaneCapture {

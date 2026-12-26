@@ -205,6 +205,14 @@ fn main() {
         if let Some(notifications) = notifications {
             tokio::spawn(notifications.run());
         }
+        if let Some(helper) = clawtab_lib::agent_hooks::bundled_helper() {
+            let installed = clawtab_lib::agent_hooks::helper_path();
+            match clawtab_lib::agent_hooks::refresh_helper(&helper, &installed) {
+                Ok(true) => log::info!("[agent-hooks] updated the hook helper"),
+                Ok(false) => {}
+                Err(error) => log::warn!("[agent-hooks] could not update the helper: {}", error),
+            }
+        }
         {
             let hook_runtime = hook_runtime.clone();
             let agent_activity = Arc::clone(&agent_activity);
@@ -629,18 +637,7 @@ async fn handle_ipc_command(
             }
         }
         IpcCommand::InstallAgentIntegration { provider } => {
-            let helper = std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    path.parent().map(|parent| {
-                        parent.join(if cfg!(windows) {
-                            "clawtab-hook.exe"
-                        } else {
-                            "clawtab-hook"
-                        })
-                    })
-                })
-                .filter(|path| path.is_file());
+            let helper = clawtab_lib::agent_hooks::bundled_helper();
             match clawtab_lib::agent_hooks::install_provider(provider, helper.as_deref()) {
                 Ok(()) => match clawtab_lib::agent_hooks::integration_statuses()
                     .into_iter()

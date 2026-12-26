@@ -109,7 +109,10 @@ impl Tracker {
             .get(&activity.pane_id)
             .filter(|previous| previous.process == *process && previous.session == session);
         let completed = previous.is_some_and(|previous| {
-            if working || failed || previous.failed || recovered {
+            // Claude resumes by itself when its background work finishes, so the
+            // turn stays active until the stop that follows.
+            let waiting = hook.is_some_and(|hook| hook.waiting_on_background);
+            if working || failed || previous.failed || recovered || waiting {
                 return false;
             }
             let finished = hook.map_or(idle_screen, |hook| {
@@ -175,6 +178,7 @@ mod tests {
             state,
             attention: None,
             updated_at_ms: at,
+            waiting_on_background: false,
         }
     }
 
@@ -248,6 +252,23 @@ mod tests {
             Some(&short_turn),
             true
         ));
+    }
+
+    #[test]
+    fn background_work_holds_the_completion_until_the_final_stop() {
+        let mut tracker = Tracker::default();
+        let process = identity("10");
+        let busy = hook("user_prompt_submit", HookAgentState::Working, 1);
+        tracker.observe(&activity(true, false, 1), &process, Some(&busy), false);
+        let mut paused = hook("stop", HookAgentState::Idle, 2);
+        paused.waiting_on_background = true;
+        assert!(!tracker.observe(&activity(false, false, 2), &process, Some(&paused), true));
+        let reminder = hook("notification", HookAgentState::Idle, 3);
+        assert!(!tracker.observe(&activity(false, false, 2), &process, Some(&reminder), true));
+        let resumed = hook("background_resume", HookAgentState::Working, 4);
+        assert!(!tracker.observe(&activity(true, false, 4), &process, Some(&resumed), false));
+        let done = hook("stop", HookAgentState::Idle, 5);
+        assert!(tracker.observe(&activity(false, false, 5), &process, Some(&done), true));
     }
 
     #[test]

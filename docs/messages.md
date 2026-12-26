@@ -39,6 +39,8 @@ cwt daemon ping
 
 The daemon owns the bar, so the desktop app can stay closed. Use Claude Code, Codex, or OpenCode with ClawTab's provider integration to receive agent prompts and turn-completion messages. Active-pane suppression avoids interrupting you with a question you are already viewing.
 
+When Claude Code stops while its own background shells, subagents, or a one-time wakeup are still pending, ClawTab holds the completion message until Claude resumes and finishes. Background work left over from before your latest prompt, such as a dev server, does not hold it.
+
 Press **Ctrl+Option+W** to expand the bar and give it keyboard focus. Press the shortcut again to collapse it and return to the previous app. Open **notification settings** from the ClawTab icon to change the shortcut, display, position, sound, or Focus behavior.
 
 In **Notifications > Appearance**, turn on **Hide while viewing the message’s tmux pane** to hide the bar while the open message’s pane is active. Switch panes to see the message again.

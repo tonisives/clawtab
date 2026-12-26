@@ -60,6 +60,8 @@ pub(super) fn event(name: &str, payload: &Value) -> Option<HookEventV1> {
         attention,
         pending_tool: None,
         ended,
+        background: Vec::new(),
+        earlier_background: Vec::new(),
     })
 }
 

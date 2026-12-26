@@ -20,6 +20,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 const EVENT_VERSION: u8 = 1;
 const MAX_EVENT_BYTES: u64 = 16 * 1024;
+const MAX_BACKGROUND_IDS: usize = 32;
 const OWNED_COMMAND_FRAGMENT: &str = ".config/clawtab/hooks/clawtab-hook";
 const OPENCODE_SENTINEL: &str = "// clawtab-agent-hooks v1";
 
@@ -57,6 +58,14 @@ pub struct HookEventV1 {
     pub pending_tool: Option<String>,
     #[serde(default)]
     pub ended: bool,
+    /// Work Claude left running at its last stop. It resumes by itself when
+    /// this finishes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<String>,
+    /// Background work already running at the user's last prompt, such as a dev
+    /// server. The answer to that prompt does not wait for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier_background: Vec<String>,
 }
 
 impl HookEventV1 {
@@ -82,13 +91,19 @@ impl HookEventV1 {
         if session_id.is_empty() || session_id.len() > 256 {
             return None;
         }
+        // Claude submits a prompt to itself when background work reports back.
+        let event = if event == "user_prompt_submit" && is_background_report(payload) {
+            "background_resume"
+        } else {
+            event
+        };
         let notification_type = payload
             .get("notification_type")
             .and_then(Value::as_str)
             .unwrap_or_default();
         let (state, attention, ended) = match event {
             "session_start" => (HookAgentState::Idle, None, false),
-            "user_prompt_submit" | "post_question" | "pre_invocation" => {
+            "user_prompt_submit" | "background_resume" | "post_question" | "pre_invocation" => {
                 (HookAgentState::Working, None, false)
             }
             "permission_request" => (
@@ -140,7 +155,32 @@ impl HookEventV1 {
             attention,
             pending_tool,
             ended,
+            background: if event == "stop" {
+                background_work(payload)
+            } else {
+                Vec::new()
+            },
+            earlier_background: Vec::new(),
         })
+    }
+
+    fn carry_background(&mut self, previous: &HookEventV1) {
+        self.earlier_background = if self.event == "user_prompt_submit" {
+            previous.background.clone()
+        } else {
+            previous.earlier_background.clone()
+        };
+        if self.event != "stop" {
+            self.background = previous.background.clone();
+        }
+    }
+
+    fn waiting_on_background(&self) -> bool {
+        self.event == "stop"
+            && self
+                .background
+                .iter()
+                .any(|id| !self.earlier_background.contains(id))
     }
 
     fn valid(&self) -> bool {
@@ -179,6 +219,38 @@ impl HookEventV1 {
     }
 }
 
+fn is_background_report(payload: &Value) -> bool {
+    payload
+        .get("prompt")
+        .and_then(Value::as_str)
+        .is_some_and(|prompt| {
+            prompt.starts_with("<task-notification>")
+                || prompt.starts_with("Another Claude session")
+        })
+}
+
+/// IDs of running shells, subagents and monitors, plus one-shot wakeups. A
+/// recurring schedule never finishes, so a turn does not wait for it.
+fn background_work(payload: &Value) -> Vec<String> {
+    let entries = |key: &str| {
+        payload
+            .get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    entries("background_tasks")
+        .chain(
+            entries("session_crons")
+                .filter(|cron| cron.get("recurring").and_then(Value::as_bool) == Some(false)),
+        )
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+        .filter(|id| !id.is_empty() && id.len() <= 80)
+        .take(MAX_BACKGROUND_IDS)
+        .map(str::to_string)
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookPaneState {
     pub event: String,
@@ -186,6 +258,7 @@ pub struct HookPaneState {
     pub state: HookAgentState,
     pub attention: Option<HookAttention>,
     pub updated_at_ms: u64,
+    pub waiting_on_background: bool,
 }
 
 impl HookPaneState {
@@ -254,6 +327,7 @@ impl HookRuntime {
                 state: event.state,
                 attention: event.attention,
                 updated_at_ms: event.occurred_at_ms,
+                waiting_on_background: event.waiting_on_background(),
             })
     }
 
@@ -764,11 +838,15 @@ fn consume_event(
         let _ = fs::remove_file(path);
         return Ok(false);
     }
-    persist(event)?;
+    let mut event = event.clone();
+    if let Some(previous) = sessions.get(&key) {
+        event.carry_background(previous);
+    }
+    persist(&event)?;
     if event.ended {
         sessions.remove(&key);
     } else {
-        sessions.insert(key, event.clone());
+        sessions.insert(key, event);
     }
     let _ = fs::remove_file(path);
     Ok(true)
@@ -890,6 +968,33 @@ fn install_helper(source: Option<&Path>) -> Result<(), String> {
     fs::set_permissions(&destination, fs::Permissions::from_mode(0o700))
         .map_err(|error| format!("Failed to set hook helper permissions: {}", error))?;
     Ok(())
+}
+
+/// The helper shipped beside the running daemon.
+pub fn bundled_helper() -> Option<PathBuf> {
+    let helper = std::env::current_exe()
+        .ok()?
+        .with_file_name(helper_path().file_name()?);
+    helper.is_file().then_some(helper)
+}
+
+/// Provider settings point to a copy of the helper, which an upgrade leaves behind.
+/// Returns whether an installed copy was replaced.
+pub fn refresh_helper(source: &Path, installed: &Path) -> Result<bool, String> {
+    if !installed.is_file() {
+        return Ok(false);
+    }
+    let read = |path: &Path| {
+        fs::read(path).map_err(|error| format!("Failed to read {}: {}", path.display(), error))
+    };
+    let bundled = read(source)?;
+    if read(installed)? == bundled {
+        return Ok(false);
+    }
+    // A rename keeps running helpers intact; macOS kills a signed binary that is
+    // overwritten in place.
+    atomic_write(installed, &bundled, 0o700)?;
+    Ok(true)
 }
 
 fn install_claude() -> Result<(), String> {
@@ -1492,14 +1597,15 @@ export const ClawTab = async ({{ serverUrl }}) => ({{
 #[cfg(test)]
 mod tests {
     use super::{
-        activity_from_hook_state, install_json_hooks, reconcile_completed_turn, remove_json_hooks,
-        stale_process_session_keys, HookAgentState, HookAttention, HookEventV1, HookPaneState,
-        HookRuntime,
+        activity_from_hook_state, consume_event, install_json_hooks, reconcile_completed_turn,
+        remove_json_hooks, stale_process_session_keys, HookAgentState, HookAttention, HookEventV1,
+        HookPaneState, HookRuntime,
     };
     use crate::agent_session::ProcessProvider;
-    use serde_json::json;
+    use serde_json::{json, Value};
     use std::collections::HashSet;
     use std::fs;
+    use std::path::Path;
 
     #[test]
     fn inbox_acknowledgement_follows_persistence_and_preserves_newer_state() {
@@ -1764,6 +1870,8 @@ mod tests {
             attention: None,
             pending_tool: None,
             ended: false,
+            background: Vec::new(),
+            earlier_background: Vec::new(),
         });
         runtime.apply(HookEventV1 {
             status_url: None,
@@ -1780,6 +1888,8 @@ mod tests {
             attention: Some(HookAttention::Permission),
             pending_tool: None,
             ended: false,
+            background: Vec::new(),
+            earlier_background: Vec::new(),
         });
         let state = runtime
             .pane_state("%9", ProcessProvider::Opencode)
@@ -1814,6 +1924,8 @@ mod tests {
                 attention: None,
                 pending_tool: None,
                 ended: false,
+                background: Vec::new(),
+                earlier_background: Vec::new(),
             });
         }
 
@@ -1848,6 +1960,7 @@ mod tests {
                 state: HookAgentState::Waiting,
                 attention: Some(HookAttention::Permission),
                 updated_at_ms: 1700000000123,
+                waiting_on_background: false,
             },
             true,
             None,
@@ -1855,6 +1968,78 @@ mod tests {
 
         assert!(!activity.asking);
         assert_eq!(activity.last_action_at_ms, Some(1700000000123));
+    }
+
+    #[test]
+    fn upgrades_replace_only_an_installed_outdated_helper() {
+        let directory = tempfile::tempdir().unwrap();
+        let bundled = directory.path().join("bundled");
+        let installed = directory.path().join("installed");
+        fs::write(&bundled, "new").unwrap();
+        assert!(!super::refresh_helper(&bundled, &installed).unwrap());
+        assert!(!installed.exists());
+        fs::write(&installed, "old").unwrap();
+        assert!(super::refresh_helper(&bundled, &installed).unwrap());
+        assert_eq!(fs::read_to_string(&installed).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&installed).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        assert!(!super::refresh_helper(&bundled, &installed).unwrap());
+    }
+
+    #[test]
+    fn stops_wait_for_new_background_work_but_not_for_an_earlier_dev_server() {
+        let runtime = HookRuntime::default();
+        let mut clock = 0;
+        let mut send = |name: &str, mut payload: Value| {
+            clock += 1;
+            payload["session_id"] = "session".into();
+            let mut event = HookEventV1::from_provider_payload(
+                ProcessProvider::Claude,
+                name,
+                &payload,
+                Some("%9".into()),
+                Some(1),
+            )
+            .unwrap();
+            event.occurred_at_ms = clock;
+            assert!(consume_event(&runtime, &event, Path::new(""), |_| Ok(())).unwrap());
+            runtime
+                .pane_state("%9", ProcessProvider::Claude)
+                .unwrap()
+                .waiting_on_background
+        };
+        let tasks = |ids: &[&str]| {
+            let tasks: Vec<Value> = ids
+                .iter()
+                .map(|id| json!({"id": id, "type": "shell", "status": "running"}))
+                .collect();
+            json!({"background_tasks": tasks, "session_crons": []})
+        };
+        let report = json!({"prompt": "<task-notification>\n<task-id>a</task-id>"});
+
+        send("user_prompt_submit", json!({"prompt": "ship it"}));
+        assert!(send("stop", tasks(&["a", "server"])));
+        send("notification", json!({"notification_type": "idle_prompt"}));
+        // One build reported back; the other work is still running.
+        send("user_prompt_submit", report.clone());
+        assert!(send("stop", tasks(&["server"])));
+        // The answer to a new prompt does not wait for the older server.
+        send("user_prompt_submit", json!({"prompt": "fix the title"}));
+        assert!(!send("stop", tasks(&["server"])));
+        send("user_prompt_submit", json!({"prompt": "build again"}));
+        assert!(send("stop", tasks(&["server", "b"])));
+        send("user_prompt_submit", report);
+        assert!(!send("stop", tasks(&["server"])));
+
+        let cron = |recurring: bool| json!({"background_tasks": [], "session_crons": [{"id": "c", "recurring": recurring}]});
+        assert!(send("stop", cron(false)));
+        assert!(!send("stop", cron(true)));
+        // Older Claude versions and other providers do not send these fields.
+        assert!(!send("stop", json!({})));
     }
 
     #[test]
@@ -1872,6 +2057,7 @@ mod tests {
                 state: HookAgentState::Idle,
                 attention: None,
                 updated_at_ms: 1700000000123,
+                waiting_on_background: false,
             };
             for previous in [None, Some(1700000000000)] {
                 let activity = activity_from_hook_state("%9", provider, &state, false, previous);
@@ -1887,6 +2073,7 @@ mod tests {
             state: HookAgentState::Idle,
             attention: None,
             updated_at_ms: 1700000000123,
+            waiting_on_background: false,
         };
         let activity = activity_from_hook_state("%9", ProcessProvider::Claude, &state, false, None);
         assert_eq!(activity.last_action_at_ms, Some(state.updated_at_ms));
