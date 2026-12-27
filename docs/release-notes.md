@@ -1,3 +1,13 @@
+# ClawTab 0.7.6
+
+- Wait for Claude background tasks started by the current prompt before sending a completion message. Recurring jobs and tasks already running when the prompt began do not hold it open.
+- Show the tmux session beside the host on approval cards. Keep custom pane names until ClawTab observes the agent exit.
+- Update tmux status and pane borders from the host, with fewer shell processes. Copy IDs yanked in tmux popups to the macOS clipboard.
+- Recognize Codex model names containing spaces and stop after one model-picker pass when an option is unavailable.
+- Send numbered Claude answers without an extra Enter, and return the updated terminal screen after shell input.
+
+Web Remote is deployed separately. Its agent picker lets you choose a recent folder or enter another path before launch. This week it also stops rebuilding unchanged agent lists during message bursts, removes message-arrival popups, and improves resume and launch behavior. Native mobile changes are distributed separately from this host release.
+
 # ClawTab 0.7.5
 
 ## One alert per Claude Bash approval
