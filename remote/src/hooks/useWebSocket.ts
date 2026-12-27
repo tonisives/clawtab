@@ -54,7 +54,17 @@ let sendTrackedResource = (message: ClientMessage) => {
   if (message.type === "answer_question") answers.sent(message.id)
   sendResource(message)
 }
+// Each part of the app state is rebuilt only when its source changed. Rebuilding all of it on
+// every host message re-rendered the whole list and rewrote the saved messages.
+let applied = new Map<string, unknown[]>()
+let changed = (part: string, source: unknown[]) => {
+  let previous = applied.get(part)
+  if (previous?.length === source.length && source.every((value, index) => Object.is(value, previous[index]))) return false
+  applied.set(part, source)
+  return true
+}
 let resetAccountState = () => {
+  applied.clear()
   answers = createAnswerTracker(() => { void trackFunnel("agent_answer_sent") })
   resetMessages()
   resetMessageActions()
@@ -77,74 +87,90 @@ let synchronize = () => {
     desktopDeviceName: selected?.name ?? null,
   })
   let jobs = useJobsStore.getState()
-  let snapshot = machineJobs()
   const onlineMachines = state.machines.filter(machine => machine.online && (!state.filter || machine.id === state.filter));
   const current = state.connected && !state.reconnecting && !!state.connectionId
   const jobsReady = current && onlineMachines.every(machine => state.snapshots[machine.id]?.jobs_changed);
   const processesReady = current && onlineMachines.every(machine => state.snapshots[machine.id]?.detected_processes);
-  // Roster and preferences arrive before the host snapshots. Keep the saved
-  // selection until its machine has actually reported its jobs and agents.
-  if (state.reconnecting && !jobs.jobs.length && !jobs.detectedProcesses.length)
-    jobs.hydrateFromCache(snapshot.jobs, snapshot.statuses, machineProcesses())
-  if (jobsReady) jobs.setJobs(snapshot.jobs, snapshot.statuses)
-  if (processesReady) jobs.setDetectedProcesses(machineProcesses())
-  useJobsStore.setState({ loaded: jobsReady, processesLoaded: processesReady })
-  let messages = Object.entries(state.snapshots).filter(
+  let hosts = Object.entries(state.snapshots).filter(
     ([id]) => !state.filter || state.filter === id,
   )
-  let questions = messages.flatMap(
-    ([id, snapshot]) => scopedMessage(id, snapshot.claude_questions ?? { questions: [] }).questions,
-  )
-  const messageSnapshots = messages.filter(([, snapshot]) => snapshot.messages_changed)
-  if (messageSnapshots.length) {
-    const records = messageSnapshots.flatMap(([machine, snapshot]) => (snapshot.messages_changed.records ?? []).map((record: any) => ({
+  let source = (...kinds: string[]) => [
+    state.connectionId, state.filter, ...hosts.flatMap(([id, snapshot]) => [id, ...kinds.map((kind) => snapshot[kind])]),
+  ]
+  // Roster and preferences arrive before the host snapshots. Keep the saved
+  // selection until its machine has actually reported its jobs and agents.
+  if (state.reconnecting && !jobs.jobs.length && !jobs.detectedProcesses.length) {
+    let snapshot = machineJobs()
+    jobs.hydrateFromCache(snapshot.jobs, snapshot.statuses, machineProcesses())
+  }
+  if (jobsReady && changed("jobs", [...state.machines.map((machine) => machine.id), ...source("jobs_changed")])) {
+    let snapshot = machineJobs()
+    jobs.setJobs(snapshot.jobs, snapshot.statuses)
+  }
+  // The roster refresh every 10 seconds also drops stopped or failed launches and restores unanswered questions.
+  if (processesReady && changed("processes", [state.machines, ...source("detected_processes")]))
+    jobs.setDetectedProcesses(machineProcesses())
+  useJobsStore.setState({ loaded: jobsReady, processesLoaded: processesReady })
+  if (changed("autoYes", source("auto_yes_panes")))
+    useNotificationStore
+      .getState()
+      .setAutoYesPanes(
+        hosts.flatMap(
+          ([id, snapshot]) => scopedMessage(id, snapshot.auto_yes_panes ?? { pane_ids: [] }).pane_ids,
+        ),
+      )
+  let messageHosts = hosts.filter(([, snapshot]) => snapshot.messages_changed)
+  if (hosts.length && changed("messages", source("messages_changed")))
+    useMessageStore.getState().setRecords(messageHosts.flatMap(([machine, snapshot]) => (snapshot.messages_changed.records ?? []).map((record: any) => ({
       ...record, machine_id: machine, request: { ...record.request, source: {
         ...record.request.source,
         pane_id: record.request.source.pane_id ? resourceKey(machine, record.request.source.pane_id) : undefined,
         job_id: record.request.source.job_id ? resourceKey(machine, record.request.source.job_id) : undefined,
       } },
-    })))
-    useMessageStore.getState().setRecords(records)
-    const resolved = new Set(records.filter((record: any) => record.request.data?.question_id && !messagePending(record)).map((record: any) => resourceKey(record.machine_id, record.request.data.question_id)))
-    questions = questions.filter((question: MachineMessage) => !resolved.has(question.question_id))
-  } else if (messages.length) {
-    useMessageStore.getState().setRecords([])
+    }))))
+  if (changed("questions", [state.machines, ...source("claude_questions", "messages_changed", "auto_yes_panes")])) {
+    const resolved = new Set(messageHosts.flatMap(([machine, snapshot]) => (snapshot.messages_changed.records ?? [])
+      .filter((record: any) => record.request.data?.question_id && !messagePending(record))
+      .map((record: any) => resourceKey(machine, record.request.data.question_id))))
+    let questions = hosts.flatMap(
+      ([id, snapshot]) => scopedMessage(id, snapshot.claude_questions ?? { questions: [] }).questions,
+    ).filter((question: MachineMessage) => !resolved.has(question.question_id))
+    jobs.setQuestionPanes(questions.map((q: MachineMessage) => q.pane_id))
+    useNotificationStore.getState().setQuestions(questions)
   }
-  jobs.setQuestionPanes(questions.map((q: MachineMessage) => q.pane_id))
-  jobs.setAgentActivity(
-    messages.flatMap(
-      ([id, snapshot]) => scopedMessage(id, snapshot.agent_activity ?? { activity: [] }).activity,
-    ),
-  )
-  useNotificationStore.getState().setQuestions(questions)
-  useNotificationStore
-    .getState()
-    .setAutoYesPanes(
-      messages.flatMap(
-        ([id, snapshot]) => scopedMessage(id, snapshot.auto_yes_panes ?? { pane_ids: [] }).pane_ids,
+  if (changed("activity", source("agent_activity")))
+    jobs.setAgentActivity(
+      hosts.flatMap(
+        ([id, snapshot]) => scopedMessage(id, snapshot.agent_activity ?? { activity: [] }).activity,
       ),
     )
-  usePinsStore
-    .getState()
-    .applySharedSnapshot(
-      messages.flatMap(
-        ([id, snapshot]) =>
-          scopedMessage(id, snapshot.pinned_items ?? { type: "pinned_items", items: [] }).items,
-      ),
-    )
+  if (changed("pins", source("pinned_items")))
+    usePinsStore
+      .getState()
+      .applySharedSnapshot(
+        hosts.flatMap(
+          ([id, snapshot]) =>
+            scopedMessage(id, snapshot.pinned_items ?? { type: "pinned_items", items: [] }).items,
+        ),
+      )
   let hostSettings = state.selected ? state.snapshots[state.selected]?.settings_response : null
   let settings = state.agentModels ?? hostSettings
-  jobs.setDesktopSettings(
-    resolveEnabledModels(settings?.enabled_models ?? {}, hostModelCatalog(hostSettings), settings?.disabled_models),
-    settings?.default_provider ?? "codex",
-    settings?.default_model,
-  )
+  if (changed("settings", [state.agentModels, hostSettings]))
+    jobs.setDesktopSettings(
+      resolveEnabledModels(settings?.enabled_models ?? {}, hostModelCatalog(hostSettings), settings?.disabled_models),
+      settings?.default_provider ?? "codex",
+      settings?.default_model,
+    )
 }
 export let useWebSocket = () => {
   let modelCatalog = useModelCatalog()
   let authenticated = useAuthStore((s) => s.isAuthenticated)
   let userId = useAuthStore((s) => s.userId)
-  useEffect(() => { if (authenticated && modelCatalog) synchronize() }, [modelCatalog, authenticated])
+  useEffect(() => {
+    if (!authenticated || !modelCatalog) return
+    applied.delete("settings")
+    synchronize()
+  }, [modelCatalog, authenticated])
   useEffect(() => {
     if (!authenticated) {
       resetAccountState()

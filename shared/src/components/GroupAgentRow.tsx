@@ -4,12 +4,13 @@ import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-nativ
 import { spacing } from "../theme/spacing";
 import type { AgentEffort, AgentModelOption, ProcessProvider } from "../types/process";
 import { useMachines, selectMachine, machineHostRequest, machineRequest, checkAgentCapacity, AGENT_CAPACITY_MESSAGE, AGENT_CAPACITY_DOCS, type MachineMessage } from "../machines/client";
-import { defaultAgentFolder, resolveAgentFolder } from "../util/agentFolder";
+import { agentFolderOptions, defaultAgentFolder, resolveAgentFolder, type AgentFolderChoice } from "../util/agentFolder";
 import { buildModelOptions, hostModelCatalog } from "../util/agentModels";
 import { useModelCatalog } from "../hooks/useModelCatalog";
 import { MachineTargetPicker } from "../machines/TargetPicker";
 import { colors } from "../theme/colors";
 import { AgentSelector } from "./AgentSelector";
+import { AgentFolderChips, AgentFolderForm } from "./AgentFolderPicker";
 import { AgentLaunchAlert } from "./AgentLaunchAlert";
 import { ModelManager } from "../machines/Models";
 
@@ -24,6 +25,7 @@ export function GroupAgentRow({
   targetMachineId,
   sourceMachineId,
   localHostRequest,
+  folderChoice,
   mode = "plus",
 }: {
   onRunAgent: (prompt: string, provider?: ProcessProvider, model?: string | null, effort?: AgentEffort | null, workDir?: string, requestedFolder?: string) => void | Promise<void>;
@@ -36,6 +38,8 @@ export function GroupAgentRow({
   targetMachineId?: string;
   sourceMachineId?: string;
   localHostRequest?: (request: MachineMessage) => Promise<MachineMessage>;
+  /** Lets the menu pick the folder and keeps it for later launches. */
+  folderChoice?: AgentFolderChoice;
   mode?: "plus" | "start";
 }) {
   const sendingRef = useRef(false);
@@ -48,7 +52,21 @@ export function GroupAgentRow({
   let target = targetMachineId ?? machines.selected ?? localMachineId ?? (hasLocal ? null : machines.machines.find((machine) => machine.online && machine.owned)?.id);
   let isLocal = hasLocal && (target == null || target === localMachineId);
   let machine = machines.machines.find((machine) => machine.id === target);
-  let folder = defaultAgentFolder(workDir, sourceMachineId ?? localMachineId, target);
+  let folder = (target && folderChoice?.current[target]) || defaultAgentFolder(workDir, sourceMachineId ?? localMachineId, target);
+  let hostRequest = isLocal ? localHostRequest : target ? (request: MachineMessage) => machineHostRequest(target, request) : undefined;
+  let folderOptions = target && folderChoice ? agentFolderOptions(
+    folder,
+    folderChoice.recent[target],
+    machines.snapshots[target]?.detected_processes?.processes,
+    Object.values(machines.jobGroups ?? {}).filter((group) => group.machine_id === target).map((group) => group.work_dir),
+  ) : [];
+  let saveFolder = async (path: string) => {
+    if (!target || !folderChoice) return;
+    if (!hostRequest) throw new Error("Could not check the folder on this machine.");
+    let home = path.trim() === "~";
+    let resolved = await resolveAgentFolder(path, hostRequest);
+    folderChoice.onChange(target, home ? "~" : resolved);
+  };
   let settings = target ? machines.snapshots[target]?.settings_response : undefined;
   let detected = hasLocal ? settings?.detected_models : hostModelCatalog(settings);
   let settingsOptions = settings
@@ -87,10 +105,9 @@ export function GroupAgentRow({
     setError(null);
     selectMachine(target ?? null);
     try {
-      let request = isLocal ? localHostRequest : target ? (request: MachineMessage) => machineHostRequest(target, request) : undefined;
-      if (!request) throw new Error("Could not check the folder on this machine.");
+      if (!hostRequest) throw new Error("Could not check the folder on this machine.");
       if (!isLocal && target) await checkAgentCapacity(target);
-      let resolvedFolder = await resolveAgentFolder(folder, request);
+      let resolvedFolder = await resolveAgentFolder(folder, hostRequest);
       selectMachine(target ?? null);
       await onRunAgent("", nextProvider, modelId, nextEffort, resolvedFolder, folder);
     } catch (error) {
@@ -122,6 +139,10 @@ export function GroupAgentRow({
           ? <View><Text style={styles.status}>{machine?.name ?? (isLocal ? "This desktop" : "Group machine")}{!isLocal && !machine?.online ? " · Offline" : ""}</Text><AddMachineButton /></View>
           : <MachineTargetPicker target={target ?? null} localMachineId={localMachineId} onSelect={chooseTarget} />}
         </View>}
+        folder={target && folderChoice ? {
+          picker: (edit) => <AgentFolderChips key={target} folder={folder} options={folderOptions} onSelect={(path) => folderChoice.onChange(target, path)} onOther={edit} />,
+          editor: (done) => <AgentFolderForm folder={folder} options={folderOptions} onSave={saveFolder} onDone={done} />,
+        } : undefined}
         includeShell
         onChange={(selection) => launch(selection.provider, selection.modelId, selection.effort)}
         nativeBottomInset={88}

@@ -537,3 +537,59 @@ test('saved machines leave terminal output out', async (t) => {
   assert.equal(client.machineCache().snapshots[a].detected_processes.processes[0].pane_id, '%1');
   assert.equal(JSON.stringify(client.machineCache()).includes('private output'), false);
 });
+
+test('resent snapshots with the same content do not notify the app', async (t) => {
+  let { client, sockets } = load();
+  let stop = client.connectMachines(async () => 'ws://localhost/v2/ws?token=fixture'); t.after(stop);
+  await new Promise(setImmediate); let ws = sockets[0]; ws.onopen();
+  ws.receive({ type: 'machines', connection_id: 'viewer', machines: [{ id: a, online: true, owned: true }] });
+  let notified = 0, events = 0;
+  client.subscribeMachines(() => { notified++; });
+  client.onMachineEvent(() => { events++; });
+  let activity = (working) => ({ type: 'machine_event', machine_id: a, message: { type: 'agent_activity', activity: [{ pane_id: '%1', working, asking: false }] } });
+  for (let i = 0; i < 5; i++) ws.receive(activity(true));
+  await new Promise(setImmediate);
+  assert.equal(notified, 1);
+  assert.equal(events, 5);
+  ws.receive(activity(false));
+  let jobs = { jobs: [{ slug: 'one' }], statuses: {} };
+  ws.receive({ type: 'machine_event', machine_id: a, message: { type: 'jobs_list', id: 'first', ...jobs } });
+  ws.receive({ type: 'machine_event', machine_id: a, message: { type: 'jobs_changed', ...jobs } });
+  await new Promise(setImmediate);
+  assert.equal(notified, 3);
+  assert.equal(client.machineState().snapshots[a].agent_activity.activity[0].working, false);
+});
+
+test('a change to agent activity leaves the job list and saved messages alone', () => {
+  let notify, calls = [];
+  let noop = () => {};
+  let spy = (extra = {}) => ({ setState: noop, getInitialState: () => ({}), getState: () => new Proxy(extra, { get: (target, key) => target[key] ?? ((...args) => { calls.push(key); }) }) });
+  let store = (extra) => Object.assign(() => true, spy(extra));
+  let state = { connected: true, connectionId: 'viewer', selected: null, filter: null, agentModels: null, machines: [{ id: a, online: true }],
+    snapshots: { [a]: { jobs_changed: { jobs: [] }, detected_processes: { processes: [] }, messages_changed: { records: [] }, agent_activity: { activity: [] } } } };
+  let modules = {
+    react: { useEffect: (effect) => effect(), useCallback: (callback) => callback },
+    'react-native': { AppState: { addEventListener: () => ({ remove: noop }) }, Platform: { OS: 'ios' } },
+    '@clawtab/shared': { useModelCatalog: () => null, machineState: () => state, machineProcesses: () => [], machineJobs: () => ({ jobs: [], statuses: {} }),
+      scopedMessage: (_machine, message) => message, resolveEnabledModels: (enabled) => enabled, hostModelCatalog: () => ({}),
+      subscribeMachines: (callback) => { notify = callback; return noop; }, onMachineEvent: () => noop, connectMachines: () => noop },
+    '../store/jobs': { useJobsStore: store({ jobs: [], detectedProcesses: [], loaded: false }) },
+    '../lib/messageActions': { loadMessageActions: async () => {}, flushMessageActions: async () => {} },
+    '../lib/notifications': { getPushToken: async () => null },
+    '../lib/terminalCache': { terminalCache: { clear: noop, delete: noop } },
+  };
+  let exports = {};
+  let source = ts.transpileModule(fs.readFileSync(require.resolve('../remote/src/hooks/useWebSocket.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  vm.runInNewContext(source, { exports, require: (name) => modules[name] ?? new Proxy({}, { get: (_, key) => String(key).startsWith('use') ? store() : noop }) });
+  exports.useWebSocket();
+  notify();
+  assert.ok(calls.includes('setJobs') && calls.includes('setRecords'));
+  calls.length = 0;
+  state = { ...state, snapshots: { [a]: { ...state.snapshots[a], agent_activity: { activity: [{ pane_id: '%1', working: true }] } } } };
+  notify();
+  assert.deepEqual(calls.filter((call) => /^(set|apply)/.test(call)), ['setAgentActivity']);
+  calls.length = 0;
+  state = { ...state, machines: [...state.machines] };
+  notify();
+  assert.deepEqual(calls.filter((call) => /^(set|apply)/.test(call)), ['setDetectedProcesses', 'setQuestionPanes', 'setQuestions']);
+});

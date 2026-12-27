@@ -52,9 +52,6 @@ test("surface record identity and arrivals distinguish hosts with identical IDs"
   assert.equal(presentation.surfaceRecord(a).id, "mac-a::same-id");
   assert.equal(presentation.surfaceRecord(a).request.template, "social-review");
   assert.equal(presentation.targetRecord([a, b], { machine: "mac-b", id: "same-id" }), b);
-  assert.equal(presentation.newMessageArrival(new Set(["mac-a::same-id"]), [a, b]), b);
-  assert.equal(presentation.newMessageArrival(new Set(), [record("mac-a", "resolved", { status: "resolved" })]), null);
-  assert.equal(presentation.newMessageArrival(new Set(), [record("mac-a", "ignored", { ignored: true })]), null);
 });
 
 test("ignored agents from different machines retain their host when restored", async () => {
@@ -99,112 +96,20 @@ test("ignoring an agent updates its messages from the owning host", async () => 
   assert.deepEqual(h.calls, [{ machine: "mac-b", op: "ignore", id: "same-id" }]);
 });
 
-test("arrival tracking seeds cached and initial host history before showing new messages", () => {
-  const tracker = presentation.messageArrivalTracker();
-  const cached = record("mac-a", "cached"), old = record("mac-a", "old");
-  assert.equal(tracker.observe([], {}), null);
-  assert.equal(tracker.observe([cached], {}), null);
-  const snapshots = { "mac-a": { messages_changed: { records: [old] } } };
-  assert.equal(tracker.observe([cached, old], snapshots), null);
-  const fresh = record("mac-a", "fresh", { created_at: 20 });
-  assert.equal(tracker.observe([cached, old, fresh], snapshots), fresh);
-  assert.equal(tracker.observe([cached, old, fresh], snapshots), null);
-});
-
-test("the first host snapshot cannot animate when its store hydration arrives later", () => {
-  const tracker = presentation.messageArrivalTracker();
-  const old = record("mac-a", "old");
-  const snapshots = { "mac-a": { messages_changed: { records: [old] } } };
-  assert.equal(tracker.observe([], snapshots), null);
-  assert.equal(tracker.observe([old], snapshots), null);
-  const fresh = record("mac-a", "fresh");
-  assert.equal(tracker.observe([old, fresh], snapshots), fresh);
-});
-
-test("arrival tracking initializes hosts independently and ignores replayed history", () => {
-  const tracker = presentation.messageArrivalTracker();
-  const a = record("mac-a"), b = record("mac-b");
-  const snapshots = { "mac-a": { messages_changed: { records: [a] } } };
-  assert.equal(tracker.observe([a], snapshots), null);
-  snapshots["mac-b"] = { messages_changed: { records: [b] } };
-  assert.equal(tracker.observe([a, b], snapshots), null);
-  assert.equal(tracker.observe([], snapshots), null);
-  assert.equal(tracker.observe([a, b], snapshots), null);
-  const fresh = record("mac-b", "fresh");
-  assert.equal(tracker.observe([a, b, fresh], snapshots), fresh);
-});
-
-test("new arrivals open the shared message modal and leave an open conversation in place", () => {
-  const states = [], effects = [], opened = [];
-  const platform = { OS: "web" };
-  const split = { splitViewBlocksArrival: false };
-  let cursor = 0, records = [], snapshots = {}, pathname = "/";
+test("new messages never open a screen or a banner while the app is in use", async () => {
+  let handler;
   const exports = {};
-  const dependencies = {
-    react: {
-      useEffect: effect => effects.push(effect),
-      useState: initial => {
-        const index = cursor++;
-        if (!(index in states)) states[index] = typeof initial === "function" ? initial() : initial;
-        return [states[index], () => {}];
-      },
-    },
-    "@clawtab/shared": { useMachines: () => ({ snapshots }) },
-    "expo-router": { useGlobalSearchParams: () => ({}), usePathname: () => pathname, useRouter: () => ({ push: route => opened.push(route) }) },
-    "react-native": { Platform: platform },
-    "../lib/notificationRoutes": { ...load("notificationRoutes"), rememberAgentPath() {} },
-    "../store/messages": { useMessageStore: Object.assign(select => select({ records }), { getState: () => split }) },
-    "../lib/messagePresentation": presentation,
-    "../lib/messageRoutes": routes,
-  };
-  const source = ts.transpileModule(fs.readFileSync(path.resolve(base, "../components/MessageArrival.tsx"), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  const source = ts.transpileModule(fs.readFileSync(path.resolve(base, "notifications.ts"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
   }).outputText;
-  vm.runInNewContext(source, { exports, require: name => {
-    assert.ok(name in dependencies, `Unexpected arrival dependency ${name}`); return dependencies[name];
-  } });
-  const render = () => {
-    cursor = 0; effects.length = 0;
-    assert.equal(exports.MessageArrival({ userId: "account" }), null, "there is no second message surface");
-    for (const effect of effects) effect();
-  };
-  render();
-  const old = record("mac-a", "old");
-  records = [old]; snapshots = { "mac-a": { messages_changed: { records } }, "mac-b": { messages_changed: { records: [] } } };
-  render(); assert.equal(opened.length, 0);
-  const first = record("mac-a", "first"); records = [old, first];
-  render(); assert.deepEqual(opened, ["/notifications/message/first?machine=mac-a"]);
-  pathname = "/notifications/message/first";
-  const second = record("mac-a", "second"); records = [old, first, second];
-  render(); assert.equal(opened.length, 1);
-  pathname = "/";
-  render(); assert.equal(opened.length, 1, "closing does not reopen arrivals already seen in the modal");
-
-  for (const path of ["/process/mac-a::_pct_1", "/job/mac-b::example", "/"]) {
-    pathname = path;
-    split.splitViewBlocksArrival = path === "/";
-    records.push(record("mac-b", "quiet-" + path));
-    render();
-    assert.equal(opened.length, 1, "web agent stays visible");
-  }
-  split.splitViewBlocksArrival = false;
-  render();
-  assert.equal(opened.length, 1, "going back to the list does not replay suppressed arrivals");
-  records.push(record("mac-a", "list"));
-  render();
-  assert.equal(opened.at(-1), "/notifications/message/list?machine=mac-a");
-  platform.OS = "ios";
-  const shown = opened.length;
-  for (const path of ["/process/mac-a::_pct_1", "/job/mac-b::example"]) {
-    pathname = path;
-    records.push(record("mac-b", "native-" + path));
-    render();
-    assert.equal(opened.length, shown, "an open agent stays visible on phones");
-  }
-  pathname = "/";
-  records.push(record("mac-b", "native"));
-  render();
-  assert.equal(opened.at(-1), "/notifications/message/native?machine=mac-b");
+  vm.runInNewContext(source, { exports, require: name => name === "react-native" ? { Platform: { OS: "ios" } }
+    : { setNotificationHandler: value => { handler = value; } } });
+  const shown = await handler.handleNotification();
+  assert.equal(shown.shouldShowBanner, false);
+  assert.equal(shown.shouldPlaySound, false);
+  assert.equal(shown.shouldShowList, true);
+  const layout = fs.readFileSync(path.resolve(base, "../../app/_layout.tsx"), "utf8");
+  assert.doesNotMatch(layout, /MessageArrival|messagePath/);
 });
 
 function harness(records = [record("mac-a"), record("mac-b")]) {

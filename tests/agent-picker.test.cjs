@@ -631,3 +631,43 @@ test('returning to daily recommendations clears only that provider selection and
   assert.equal(manager.row('gpt-6.1-terra').props.enabled, true);
   assert.equal(manager.row('gpt-6-luna').props.enabled, true);
 });
+
+test('a picked folder becomes the default for later agents on that machine', async () => {
+  let state = { selected: 'a', jobGroups: { g: { machine_id: 'a', work_dir: '/Users/me/group' } }, machines: ['a', 'b'].map((id) => ({ id, name: id, owned: true, online: true })),
+    snapshots: { a: { detected_processes: { processes: [{ cwd: '/Users/me/old', last_user_message_at: 1 }, { cwd: '/Users/me/new', last_user_message_at: 2 }] } } } };
+  let choice = { current: {}, recent: {}, onChange: (machine, path) => { choice.current[machine] = path; choice.recent[machine] = [path, ...(choice.recent[machine] ?? [])]; } };
+  let launched;
+  let view = harness('../shared/src/components/GroupAgentRow.tsx', machineMock(state));
+  let props = { mode: 'start', workDir: '~', folderChoice: choice, onRunAgent: (...args) => { launched = args; } };
+  let picker = () => selector(view.render(view.exports.GroupAgentRow, props));
+  let launch = () => picker().props.onChange({ provider: 'shell', modelId: null, effort: null });
+  let chips = picker().props.folder.picker(() => {});
+  assert.deepEqual(Array.from(chips.props.options), ['~', '/Users/me/new', '/Users/me/old', '/Users/me/group']);
+  chips.props.onSelect('/Users/me/new');
+  await launch();
+  assert.equal(launched[4], '/Users/me/new');
+  let done = false;
+  await picker().props.folder.editor(() => { done = true; }).props.onSave('/Users/me/typed');
+  await launch();
+  assert.equal(launched[4], '/Users/me/typed');
+  state.selected = 'b';
+  await launch();
+  assert.equal(launched[5], '~', 'folders belong to one machine');
+});
+
+test('the folder editor opens from the add agent footer and returns to the models', () => {
+  let view = harness('../shared/src/components/AgentSelector.tsx');
+  let edit, done;
+  let props = { mode: 'start', modelOptions: [{ provider: 'codex', modelId: 'custom', label: 'Custom' }], machinePicker: 'machines',
+    folder: { picker: (open) => { edit = open; return 'chips'; }, editor: (close) => { done = close; return 'form'; } }, onChange: () => {} };
+  let render = () => find(view.render(view.exports.AgentSelector, props), (node) => Array.isArray(node.props?.items));
+  find(view.render(view.exports.AgentSelector, props), (node) => node.props?.label).props.onPress();
+  return new Promise(setImmediate).then(() => {
+    render(); edit();
+    let popup = render();
+    assert.equal(popup.props.title, 'Agent folder');
+    assert.equal(popup.props.content, 'form');
+    done();
+    assert.equal(render().props.title, 'Add agent');
+  });
+});

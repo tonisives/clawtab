@@ -19,7 +19,8 @@ import { useNotificationStore } from "../src/store/notifications";
 import { loadMachineCache } from "../src/lib/jobCache";
 import { loadPendingAnswers } from "../src/lib/pendingAnswers";
 import { handleColdStartAnswer, useNotifications } from "../src/hooks/useNotifications";
-import { MessageArrival } from "../src/components/MessageArrival";
+import { useAgentReturnPath } from "../src/hooks/useAgentReturnPath";
+import { loadAgentFolders, resetAgentFolders } from "../src/store/agentFolders";
 import { colors } from "../src/theme/colors";
 import { NotificationsMenuButton } from "../src/components/NotificationsMenuButton";
 import { useResponsive } from "../src/hooks/useResponsive";
@@ -129,13 +130,15 @@ function WebSocketProvider({ children, userId }: { children: React.ReactNode; us
     void loadMachineCache(userId).then((cached) => {
       if (active && cached) hydrateMachines(cached);
     });
+    void loadAgentFolders(userId);
     loadPendingAnswers();
-    return () => { active = false; };
+    return () => { active = false; resetAgentFolders(); };
   }, [userId]);
 
   useWebSocket();
   useNotifications(userId);
-  return <>{children}<MessageArrival userId={userId} /></>;
+  useAgentReturnPath(userId);
+  return <>{children}</>;
 }
 
 export default function RootLayout() {
