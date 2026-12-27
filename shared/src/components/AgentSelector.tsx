@@ -13,6 +13,7 @@ import { PopupMenu, type PopupMenuItem } from "./PopupMenu";
 export type AgentSelectorProps = {
   modelOptions?: AgentModelOption[];
   machinePicker?: ReactNode;
+  folder?: { picker: (edit: () => void) => ReactNode; editor: (done: () => void) => ReactNode };
   provider?: ProcessProvider | null;
   model?: string | null;
   effort?: AgentEffort | null;
@@ -33,6 +34,7 @@ export type AgentSelectorProps = {
 export function AgentSelector({
   modelOptions = [],
   machinePicker,
+  folder,
   modelEditor,
   onOpen,
   provider,
@@ -50,7 +52,8 @@ export function AgentSelector({
   nativeBottomInset = 88,
 }: AgentSelectorProps) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [stage, setStage] = useState<"model" | "effort" | "edit">("model");
+  const [stage, setStage] = useState<"model" | "effort" | "edit" | "folder">("model");
+  const [folderReturn, setFolderReturn] = useState<"model" | "effort">("model");
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [pending, setPending] = useState<{ provider: ProcessProvider; modelId: string | null; defaultEffort: AgentEffort | null; effortModels?: AgentModelOption["effortModels"] } | null>(null);
   const buttonRef = useRef<any>(null);
@@ -97,6 +100,12 @@ export function AgentSelector({
     }
     setMenuOpen(true);
   }, [disabled, menuOpen, mode, onOpen, resetMenu]);
+
+  const editFolder = () => {
+    setFolderReturn(stage === "effort" ? "effort" : "model");
+    setStage("folder");
+  };
+  const back = () => setStage(stage === "folder" ? folderReturn : "model");
 
   const chooseModel = useCallback((nextProvider: ProcessProvider, nextModel: string | null, effortModels?: AgentModelOption["effortModels"]) => {
     if (nextProvider === "shell") {
@@ -211,11 +220,11 @@ export function AgentSelector({
       {menuOpen && (
         <PopupMenu
           presentation={mode === "plus" || mode === "start" ? "bottom-sheet" : "popup"}
-          title={stage === "model" ? "Add agent" : stage === "edit" ? "Edit models" : "Choose effort"}
-          onBack={stage !== "model" ? () => setStage("model") : resetMenu}
+          title={stage === "model" ? "Add agent" : stage === "edit" ? "Edit models" : stage === "folder" ? "Agent folder" : "Choose effort"}
+          onBack={stage !== "model" ? back : resetMenu}
           autoFocus={mode === "plus" || mode === "start"}
           items={stage === "model" ? modelItems : [
-            ...(Platform.OS === "ios" ? [] : [{ type: "item" as const, label: "Back to models", keepOpen: true, onPress: () => setStage("model") }]),
+            ...(Platform.OS === "ios" ? [] : [{ type: "item" as const, label: stage === "folder" ? "Back" : "Back to models", keepOpen: true, onPress: back }]),
             ...(stage === "effort" ? effortItems : []),
           ]}
           headerAction={stage === "model" && modelEditor ? (
@@ -223,8 +232,8 @@ export function AgentSelector({
               <MachineSettingsIcon />
             </TouchableOpacity>
           ) : undefined}
-          content={stage === "edit" ? modelEditor : undefined}
-          footer={stage === "edit" ? undefined : machinePicker}
+          content={stage === "edit" ? modelEditor : stage === "folder" ? folder?.editor(back) : undefined}
+          footer={stage === "edit" || stage === "folder" ? undefined : folder ? <>{machinePicker}{folder.picker(editFolder)}</> : machinePicker}
           position={menuPos}
           onClose={resetMenu}
           triggerRef={buttonRef}

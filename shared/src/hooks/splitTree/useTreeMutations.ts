@@ -103,13 +103,17 @@ export function useTreeMutations(opts: {
   }, [splitTree, focusedLeafId, setSplitTreeChecked, setFocusedLeafId]);
 
   const cleanStaleLeaves = useCallback((isStale: (content: PaneContent) => boolean) => {
+    // Callers run this after every list refresh. Setting state each time, even to the
+    // same tree, exceeds React's nested update limit when refreshes arrive in a burst.
+    const tree = splitTreeRef.current;
+    if (!tree || removeStaleLeaves(tree, isStale) === tree) return;
     setSplitTreeChecked(prev => {
       if (!prev) return prev;
       const cleaned = removeStaleLeaves(prev, isStale);
       if (!cleaned) return null;
       return cleaned !== prev ? cleaned : prev;
     }, "cleanStaleLeaves");
-  }, [setSplitTreeChecked]);
+  }, [setSplitTreeChecked, splitTreeRef]);
 
   const addSplitLeaf = useCallback((
     targetLeafId: string,

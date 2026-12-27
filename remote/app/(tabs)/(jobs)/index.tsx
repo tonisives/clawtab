@@ -11,8 +11,7 @@ import { DemoJobList } from "../../../src/components/DemoJobList"
 import { machineOnboardingChrome, machineOnboardingContent, machineManagementContent } from "../../../src/components/MachineSetup";
 import { useMachines, useHiddenGroups, reconnectMachines, machineHostRequest, machineRequest, machineState, scopedMessage, matchesSavedGroup, savedGroupKey, newOperationId, saveAccountPreferences } from "@clawtab/shared";
 import { machineApi } from "../../../src/api/client";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { useMessageStore } from "../../../src/store/messages"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   View,
   Text,
@@ -43,6 +42,7 @@ import { useJobsStore } from "../../../src/store/jobs"
 import { useWsStore } from "../../../src/store/ws"
 import { useJobFilterStore } from "../../../src/store/jobFilter"
 import { usePinsStore } from "../../../src/store/pins"
+import { useAgentFolders } from "../../../src/store/agentFolders"
 import SettingsScreen from "../(settings)/settings"
 import { JobDetailPane } from "../../../src/components/JobDetailPane"
 import { ProcessDetailPane } from "../../../src/components/ProcessDetailPane"
@@ -338,6 +338,7 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
   const clearSearch = useJobFilterStore((s) => s.clear)
   const searchInputRef = useRef<ComponentRef<typeof TextInput>>(null)
   const searchAnimation = useRef(new Animated.Value(0)).current
+  const agentFolders = useAgentFolders()
   const pinnedItems = usePinsStore((s) => s.pinnedItems)
   const sharedPinsActive = usePinsStore((s) => s.sharedActive)
   const hydratePins = usePinsStore((s) => s.hydrate)
@@ -358,6 +359,7 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
   const visibleDetectedProcesses = detectedProcesses
 
   useEffect(() => {
+    if (!stoppingJobSlugs.size) return
     setStoppingJobSlugs((prev) => {
       const next = new Set([...prev].filter((slug) => statuses[slug]?.state === "running"))
       return next.size === prev.size ? prev : next
@@ -853,14 +855,6 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
   let needsWorkspace = machines.connected && !!machines.connectionId && machines.machines.length === 0 && !hostOnline
   const webSplit = Platform.OS === "web" && isSplitView
   const activeContent = focusedPaneContent(split.tree, split.focusedLeafId) ?? currentContent
-  // Split panes change without an Expo route change.
-  const blockArrival = isSplitView && screenFocused && (sidebarSection === "notifications"
-    || (sidebarSection === "jobs" && !!activeContent && activeContent.kind !== "agent"))
-  useLayoutEffect(() => {
-    if (!blockArrival) return
-    useMessageStore.setState({ splitViewBlocksArrival: true })
-    return () => useMessageStore.setState({ splitViewBlocksArrival: false })
-  }, [blockArrival])
   const navigationEntry: SplitNavigationEntry = {
     section: sidebarSection, selectedJob, selectedProcess, content: activeContent,
     demoSelection, settingsState, notificationDetail,
@@ -955,6 +949,7 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
             <GroupAgentRow
               mode="start"
               workDir="~"
+              folderChoice={agentFolders}
               modelOptions={agentModelOptions}
               onRunAgent={(prompt, provider, model, effort, workDir, requestedFolder) =>
                 handleStartAgent(prompt, provider, model, effort, workDir, requestedFolder)
@@ -1019,6 +1014,7 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
           <GroupAgentRow
             mode="start"
             workDir="~"
+            folderChoice={agentFolders}
             modelOptions={agentModelOptions}
             onRunAgent={(prompt, provider, model, effort, workDir, requestedFolder) =>
               handleStartAgent(prompt, provider, model, effort, workDir, requestedFolder)
@@ -1437,6 +1433,7 @@ function JobsWorkspace({ bounds }: { bounds: { x: number; y: number; width: numb
                 <GroupAgentRow
                   mode="start"
                   workDir="~"
+                  folderChoice={agentFolders}
                   modelOptions={agentModelOptions}
                   onRunAgent={(prompt, provider, model, effort, workDir, requestedFolder) =>
                     handleStartAgent(prompt, provider, model, effort, workDir, requestedFolder)

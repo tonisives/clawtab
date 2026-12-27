@@ -1,12 +1,12 @@
 import { Platform } from "react-native";
 import * as Notifications from "expo-notifications";
 
-// Configure notification handler for foreground
+// While the app is open, new messages only change the badge on the notifications button.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
-    shouldShowBanner: true,
+    shouldShowBanner: false,
     shouldShowList: true,
-    shouldPlaySound: true,
+    shouldPlaySound: false,
     shouldSetBadge: false,
   }),
 });

@@ -107,6 +107,10 @@ let update = (patch: Partial<MachineState>) => {
   listeners.forEach((listener) => listener())
 }
 export let machineState = () => state
+// Hosts resend snapshots that did not change. Reply ids and names differ per request.
+let snapshotContent = ({ id: _id, type: _type, ...content }: MachineMessage) => JSON.stringify(content)
+let sameSnapshot = (previous: MachineMessage | undefined, next: MachineMessage) =>
+  !!previous && snapshotContent(previous) === snapshotContent(next)
 export let subscribeMachines = (listener: () => void) => {
   listeners.add(listener)
   return () => {
@@ -532,7 +536,7 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
           ].includes(message.type)
         ) {
           let kind = message.type === "jobs_list" ? "jobs_changed" : message.type
-          update({
+          if (!sameSnapshot(state.snapshots[data.machine_id]?.[kind], message)) update({
             snapshots: {
               ...state.snapshots,
               [data.machine_id]: { ...state.snapshots[data.machine_id], [kind]: message },
