@@ -844,6 +844,9 @@ fn dispatch_process_msg(
             } else {
                 crate::terminal_backend::send_keys_to_tui_pane(pane_id, answer)
             };
+            if let Some(handle) = ctx.relay.lock().as_ref() {
+                handle.question_answered();
+            }
             Some(DesktopMessage::SendDetectedProcessInputAck {
                 id: id.clone(),
                 success: result.is_ok(),

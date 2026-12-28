@@ -6,14 +6,15 @@ use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use clawtab_protocol::{
-    AgentActivity, DesktopMessage, DetectedProcess, JobStatus as RemoteJobStatus, RemoteJob,
+    AgentActivity, ClaudeQuestion, DesktopMessage, DetectedProcess, JobStatus as RemoteJobStatus,
+    RemoteJob,
 };
 
 use crate::config::jobs::{Job, JobStatus, JobsConfig};
@@ -24,6 +25,10 @@ pub use crate::process_snapshot::detect_processes_snapshot;
 const RELAY_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RELAY_HTTP_TIMEOUT: Duration = Duration::from_secs(15);
+/// Claude redraws an approval countdown every second. The phone gets it this often.
+const QUESTION_TEXT_INTERVAL: Duration = Duration::from_secs(30);
+/// The relay pushes one question per message, so the others need another message.
+const QUESTION_PUSH_INTERVAL: Duration = Duration::from_secs(4);
 
 /// Relay connection state, shared via Arc<Mutex<..>> in AppState.
 pub struct RelayHandle {
@@ -37,6 +42,8 @@ pub struct RelayHandle {
     last_processes: Mutex<Option<(String, Vec<DetectedProcess>)>>,
     /// The relay accepts updates that carry only the agents that changed.
     process_updates: AtomicBool,
+    /// Open questions last sent on this connection, and when.
+    last_questions: Mutex<Option<(Vec<ClaudeQuestion>, Instant)>>,
 }
 
 impl RelayHandle {
@@ -52,6 +59,7 @@ impl RelayHandle {
             last_activity: Mutex::default(),
             last_processes: Mutex::default(),
             process_updates: AtomicBool::new(false),
+            last_questions: Mutex::default(),
         }
     }
 
@@ -128,10 +136,54 @@ impl RelayHandle {
         });
     }
 
+    /// Send the open questions unless this connection already has them.
+    /// `apns_questions` are the ones the relay should push to the phone itself.
+    pub fn send_questions(
+        &self,
+        questions: Vec<ClaudeQuestion>,
+        apns_questions: Vec<ClaudeQuestion>,
+    ) {
+        let mut last = self.last_questions.lock();
+        if let Some((sent, at)) = last.as_ref() {
+            let interval = if !apns_questions.is_empty() {
+                QUESTION_PUSH_INTERVAL
+            } else if *sent == questions {
+                Duration::MAX
+            } else {
+                QUESTION_TEXT_INTERVAL
+            };
+            if same_questions(sent, &questions) && at.elapsed() < interval {
+                return;
+            }
+        }
+        *last = Some((questions.clone(), Instant::now()));
+        self.send_message(&DesktopMessage::ClaudeQuestions {
+            questions,
+            apns_questions: Some(apns_questions),
+        });
+    }
+
+    /// Send the questions again on the next check. The relay removes an answered
+    /// question from its own list only when it gets a list.
+    pub fn question_answered(&self) {
+        *self.last_questions.lock() = None;
+    }
+
     /// Disconnect from the relay server.
     pub fn disconnect(&self) {
         self.shutdown.cancel();
     }
+}
+
+/// The question ID covers the text, except for redraws such as a countdown.
+fn same_questions(sent: &[ClaudeQuestion], current: &[ClaudeQuestion]) -> bool {
+    let without_text = |question: &ClaudeQuestion| ClaudeQuestion {
+        context_lines: String::new(),
+        ..question.clone()
+    };
+    sent.iter()
+        .map(without_text)
+        .eq(current.iter().map(without_text))
 }
 
 /// Push the full job list + statuses to relay. Called on connect and on job config change.
