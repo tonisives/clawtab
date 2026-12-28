@@ -1,4 +1,5 @@
 use crate::AppState;
+use clawtab_protocol::apply_process_changes;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -15,6 +16,8 @@ pub struct Host {
 }
 pub struct Client {
     pub managed_sessions: bool,
+    /// Accepts updates that carry only the agents that changed.
+    pub process_changes: bool,
     pub cancel: std::sync::Arc<tokio::sync::Notify>,
     pub transfers_only: bool,
     pub user: Uuid,
@@ -105,6 +108,27 @@ impl MachineHub {
             .get(&(machine, pane.into()))
             .is_some_and(|l| l.client == client && l.renewed.elapsed() < Duration::from_secs(30))
     }
+    fn expand_processes(&self, machine: Uuid, text: String) -> Option<(String, Option<Value>)> {
+        if !text.contains("\"detected_processes_changed\"") {
+            return Some((text, None));
+        }
+        let changes = serde_json::from_str::<Value>(&text).unwrap_or_default();
+        if changes["type"] != "detected_processes_changed" {
+            return Some((text, None));
+        }
+        let full = self
+            .snapshots
+            .get(&(machine, "detected_processes".into()))
+            .and_then(|current| apply_process_changes(current, &changes));
+        if full.is_none() {
+            if let Some(host) = self.hosts.get(&machine) {
+                let _ = host
+                    .tx
+                    .try_send(json!({"type":"resend_processes"}).to_string());
+            }
+        }
+        full.map(|full| (full.to_string(), Some(changes)))
+    }
     pub fn send(&self, client: Uuid, value: &Value) {
         if let Some(c) = self.clients.get(&client) {
             let value = if c.managed_sessions {
@@ -155,6 +179,8 @@ pub fn filtered(value: &Value, groups: Option<&[String]>) -> Option<Value> {
         }
     }
     out.as_object_mut()?.remove("apns_questions");
+    // The hash describes the unfiltered list.
+    out.as_object_mut()?.remove("hash");
     Some(out)
 }
 
@@ -183,7 +209,25 @@ fn route_peer(hub: &MachineHub, machine: Uuid, connection: Uuid, message: &mut V
     destination.tx.try_send(message.to_string()).is_ok()
 }
 
-pub async fn host_event(state: &AppState, machine: Uuid, connection: Uuid, text: &str) {
+/// Rebuild the full agent list when a host sent only the agents that changed.
+/// Returns the full message and the original update, or None after asking the
+/// host for the full list because the update does not follow the stored one.
+pub async fn expand_processes(
+    state: &AppState,
+    machine: Uuid,
+    text: String,
+) -> Option<(String, Option<Value>)> {
+    state.machines.read().await.expand_processes(machine, text)
+}
+
+/// `changes` is the update that `text` was rebuilt from, for clients that accept it.
+pub async fn host_event(
+    state: &AppState,
+    machine: Uuid,
+    connection: Uuid,
+    text: &str,
+    changes: Option<&Value>,
+) {
     if !state
         .machines
         .read()
@@ -373,7 +417,7 @@ pub async fn host_event(state: &AppState, machine: Uuid, connection: Uuid, text:
             .clients
             .iter()
             .filter(|(_, c)| !c.transfers_only)
-            .map(|(id, c)| (*id, c.user))
+            .map(|(id, c)| (*id, c.user, c.process_changes))
             .collect::<Vec<_>>();
         (owner, clients, pending)
     };
@@ -411,7 +455,7 @@ pub async fn host_event(state: &AppState, machine: Uuid, connection: Uuid, text:
     {
         return;
     }
-    for (client, user) in clients {
+    for (client, user, process_changes) in clients {
         let Ok(grant) = super::access(state, user, machine).await else {
             continue;
         };
@@ -464,7 +508,7 @@ pub async fn host_event(state: &AppState, machine: Uuid, connection: Uuid, text:
                     visible.then(|| message.clone())
                 })
             }
-            None => Some(message.clone()),
+            None => Some(changes.filter(|_| process_changes).unwrap_or(&message).clone()),
         };
         let Some(payload) = payload else {
             continue;
@@ -530,6 +574,53 @@ mod tests {
         assert!(!route_peer(&hub, source, connection, &mut frame));
         frame["to"] = json!(source);
         assert!(!route_peer(&hub, source, connection, &mut frame));
+    }
+    #[test]
+    fn process_update_is_expanded_or_the_host_is_asked_for_the_full_list() {
+        let mut hub = MachineHub::default();
+        let machine = Uuid::new_v4();
+        let (tx, mut host_rx) = mpsc::channel(4);
+        hub.register(
+            machine,
+            Host {
+                connection: Uuid::new_v4(),
+                owner: Uuid::new_v4(),
+                tx,
+            },
+        );
+        hub.snapshots.insert(
+            (machine, "detected_processes".into()),
+            json!({"type":"detected_processes","id":"v2:reply","hash":"a",
+                "processes":[{"pane_id":"%1","new_field":1},{"pane_id":"%2"}]}),
+        );
+        let update = |base: &str| {
+            json!({"type":"detected_processes_changed","base":base,"hash":"b",
+                "pane_ids":["%1","%3"],"processes":[{"pane_id":"%3"}]})
+        };
+        let (full, changes) = hub
+            .expand_processes(machine, update("a").to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            serde_json::from_str::<Value>(&full).unwrap_or_default(),
+            json!({"type":"detected_processes","id":"process_changes","hash":"b",
+                "processes":[{"pane_id":"%1","new_field":1},{"pane_id":"%3"}]})
+        );
+        assert_eq!(changes, Some(update("a")));
+        assert!(host_rx.try_recv().is_err());
+
+        assert_eq!(
+            hub.expand_processes(machine, update("missed").to_string()),
+            None
+        );
+        assert_eq!(
+            host_rx.try_recv().unwrap_or_default(),
+            r#"{"type":"resend_processes"}"#
+        );
+        let other = r#"{"type":"log_chunk","content":"\"detected_processes_changed\""}"#;
+        assert_eq!(
+            hub.expand_processes(machine, other.into()),
+            Some((other.into(), None))
+        );
     }
     #[test]
     fn replaced_host_cannot_remove_new_connection() {

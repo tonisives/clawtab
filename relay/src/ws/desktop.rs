@@ -94,7 +94,13 @@ async fn drive_session(
             {
                 return;
             }
-            crate::machines::host_event(&state, device_id, connection_id, &text).await;
+            let Some((text, changes)) =
+                crate::machines::expand_processes(&state, device_id, text).await
+            else {
+                return;
+            };
+            crate::machines::host_event(&state, device_id, connection_id, &text, changes.as_ref())
+                .await;
             handle_message(&state, user_id, device_id, &text).await;
         }
     })
@@ -175,6 +181,7 @@ fn send_welcome(tx: &mpsc::Sender<String>, device_id: Uuid) {
     if let Ok(json) = serde_json::to_string(&ServerMessage::Welcome {
         connection_id: device_id.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
+        process_changes: true,
     }) {
         let _ = tx.try_send(json);
     }
@@ -260,7 +267,7 @@ async fn handle_message(state: &AppState, user_id: Uuid, device_id: Uuid, text: 
                 );
             }
         }
-        DesktopMessage::DetectedProcesses { id, processes } => {
+        DesktopMessage::DetectedProcesses { id, processes, .. } => {
             let mut hub = state.hub.write().await;
             hub.set_cached_detected_processes(user_id, processes.clone());
             hub.send_raw_to_mobiles(user_id, text);
@@ -474,6 +481,7 @@ fn forward_detected_processes(
         &DesktopMessage::DetectedProcesses {
             id: id.to_string(),
             processes: filtered,
+            hash: None,
         },
     );
 }

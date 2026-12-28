@@ -131,6 +131,7 @@ impl Hub {
                 &DesktopMessage::DetectedProcesses {
                     id: "desktop_offline".to_string(),
                     processes: vec![],
+                    hash: None,
                 },
             );
             self.broadcast_to_mobiles(user_id, &DesktopMessage::AgentActivity { activity: vec![] });
@@ -181,6 +182,7 @@ impl Hub {
                 &DesktopMessage::DetectedProcesses {
                     id: "cached_processes".to_string(),
                     processes: processes.clone(),
+                    hash: None,
                 },
             );
         }

@@ -14,6 +14,7 @@ pub struct Auth {
     token: String,
     channel: Option<String>,
     managed_sessions: Option<String>,
+    process_changes: Option<String>,
 }
 pub async fn connect(
     State(state): State<AppState>,
@@ -33,6 +34,7 @@ pub async fn connect(
                 claims.sub,
                 auth.channel.as_deref() == Some("transfer"),
                 auth.managed_sessions.as_deref() == Some("1"),
+                auth.process_changes.as_deref() == Some("1"),
             )
         }))
 }
@@ -42,6 +44,7 @@ async fn run(
     user: Uuid,
     transfers_only: bool,
     managed_sessions: bool,
+    process_changes: bool,
 ) {
     let client = Uuid::new_v4();
     let (tx, rx) = mpsc::channel(512);
@@ -60,6 +63,8 @@ async fn run(
                 tx,
                 transfers_only,
                 managed_sessions,
+                // Other clients get a filtered list, which updates do not describe.
+                process_changes: process_changes && managed_sessions,
                 cancel: cancel.clone(),
             },
         );
@@ -93,19 +98,28 @@ async fn refresh(state: &AppState, user: Uuid, client: Uuid, replay: bool) {
     }
     let snapshots = state.machines.read().await.snapshots.clone();
     for ((machine, _), payload) in snapshots {
-        let Ok(grant) = super::access(state, user, machine).await else {
-            continue;
-        };
-        if grant.is_some() && payload["type"] == "messages_changed" {
-            continue;
-        }
-        let payload = filtered(&payload, grant.as_ref().and_then(|g| g.as_deref()));
-        if let Some(payload) = payload {
-            state.machines.read().await.send(
-                client,
-                &json!({"type":"machine_event","version":2,"machine_id":machine,"message":payload}),
-            );
-        }
+        replay_snapshot(state, user, client, machine, &payload).await;
+    }
+}
+async fn replay_snapshot(
+    state: &AppState,
+    user: Uuid,
+    client: Uuid,
+    machine: Uuid,
+    payload: &Value,
+) {
+    let Ok(grant) = super::access(state, user, machine).await else {
+        return;
+    };
+    if grant.is_some() && payload["type"] == "messages_changed" {
+        return;
+    }
+    let payload = filtered(payload, grant.as_ref().and_then(|g| g.as_deref()));
+    if let Some(payload) = payload {
+        state.machines.read().await.send(
+            client,
+            &json!({"type":"machine_event","version":2,"machine_id":machine,"message":payload}),
+        );
     }
 }
 async fn handle(state: &AppState, user: Uuid, client: Uuid, text: &str) -> Result<(), AppError> {
@@ -113,6 +127,18 @@ async fn handle(state: &AppState, user: Uuid, client: Uuid, text: &str) -> Resul
         serde_json::from_str(text).map_err(|_| AppError::BadRequest("invalid JSON".into()))?;
     if value["type"] == "refresh_machines" {
         refresh(state, user, client, false).await;
+        return Ok(());
+    }
+    if value["type"] == "refresh_processes" {
+        let machine = value["machine_id"]
+            .as_str()
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .ok_or_else(|| AppError::BadRequest("invalid machine ID".into()))?;
+        let key = (machine, "detected_processes".to_owned());
+        let snapshot = state.machines.read().await.snapshots.get(&key).cloned();
+        if let Some(snapshot) = snapshot {
+            replay_snapshot(state, user, client, machine, &snapshot).await;
+        }
         return Ok(());
     }
     let command: MachineCommand = serde_json::from_value(value)

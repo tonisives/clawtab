@@ -112,6 +112,7 @@ async fn register(state: &AppState, user_id: Uuid, connection_id: Uuid, tx: mpsc
             &DesktopMessage::DetectedProcesses {
                 id: "cached_processes".to_string(),
                 processes,
+                hash: None,
             },
         );
     }
@@ -127,6 +128,7 @@ fn send_welcome(tx: &mpsc::Sender<String>, connection_id: Uuid) {
     if let Ok(json) = serde_json::to_string(&ServerMessage::Welcome {
         connection_id: connection_id.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
+        process_changes: false,
     }) {
         let _ = tx.try_send(json);
     }
@@ -256,6 +258,7 @@ async fn handle_message(
             &DesktopMessage::DetectedProcesses {
                 id: id.clone(),
                 processes,
+                hash: None,
             },
         );
         return;

@@ -3,7 +3,7 @@ pub mod journal;
 pub mod rentals;
 mod router;
 mod socket;
-pub use router::host_event;
+pub use router::{expand_processes, host_event};
 pub use router::MachineHub;
 pub use socket::connect;
 
