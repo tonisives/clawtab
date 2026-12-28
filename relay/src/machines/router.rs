@@ -17,7 +17,7 @@ pub struct Host {
 pub struct Client {
     pub managed_sessions: bool,
     /// Accepts updates that carry only the agents that changed.
-    pub process_changes: bool,
+    pub process_updates: bool,
     pub cancel: std::sync::Arc<tokio::sync::Notify>,
     pub transfers_only: bool,
     pub user: Uuid,
@@ -417,7 +417,7 @@ pub async fn host_event(
             .clients
             .iter()
             .filter(|(_, c)| !c.transfers_only)
-            .map(|(id, c)| (*id, c.user, c.process_changes))
+            .map(|(id, c)| (*id, c.user, c.process_updates))
             .collect::<Vec<_>>();
         (owner, clients, pending)
     };
@@ -455,7 +455,7 @@ pub async fn host_event(
     {
         return;
     }
-    for (client, user, process_changes) in clients {
+    for (client, user, process_updates) in clients {
         let Ok(grant) = super::access(state, user, machine).await else {
             continue;
         };
@@ -510,7 +510,7 @@ pub async fn host_event(
             }
             None => Some(
                 changes
-                    .filter(|_| process_changes)
+                    .filter(|_| process_updates)
                     .unwrap_or(&message)
                     .clone(),
             ),
@@ -600,7 +600,7 @@ mod tests {
         );
         let update = |base: &str| {
             json!({"type":"detected_processes_changed","base":base,"hash":"b",
-                "pane_ids":["%1","%3"],"processes":[{"pane_id":"%3"}]})
+                "pane_ids":["%1","%3"],"processes":[{"pane_id":"%1","title":"new"},{"pane_id":"%3"}]})
         };
         let (full, changes) = hub
             .expand_processes(machine, update("a").to_string())
@@ -608,7 +608,7 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&full).unwrap_or_default(),
             json!({"type":"detected_processes","id":"process_changes","hash":"b",
-                "processes":[{"pane_id":"%1","new_field":1},{"pane_id":"%3"}]})
+                "processes":[{"pane_id":"%1","new_field":1,"title":"new"},{"pane_id":"%3"}]})
         );
         assert_eq!(changes, Some(update("a")));
         assert!(host_rx.try_recv().is_err());

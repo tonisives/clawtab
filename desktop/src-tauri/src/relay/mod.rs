@@ -36,7 +36,7 @@ pub struct RelayHandle {
     /// Agent list last sent on this connection, with its hash.
     last_processes: Mutex<Option<(String, Vec<DetectedProcess>)>>,
     /// The relay accepts updates that carry only the agents that changed.
-    process_changes: AtomicBool,
+    process_updates: AtomicBool,
 }
 
 impl RelayHandle {
@@ -51,7 +51,7 @@ impl RelayHandle {
             shutdown,
             last_activity: Mutex::default(),
             last_processes: Mutex::default(),
-            process_changes: AtomicBool::new(false),
+            process_updates: AtomicBool::new(false),
         }
     }
 
@@ -97,7 +97,7 @@ impl RelayHandle {
         let mut last = self.last_processes.lock();
         match last.as_ref() {
             Some((base, _)) if *base == hash => return hash,
-            Some((base, previous)) if self.process_changes.load(Ordering::Relaxed) => {
+            Some((base, previous)) if self.process_updates.load(Ordering::Relaxed) => {
                 self.send_message(&clawtab_protocol::process_changes(
                     base, previous, &hash, &processes,
                 ));
@@ -115,8 +115,8 @@ impl RelayHandle {
         }
     }
 
-    pub fn accept_process_changes(&self) {
-        self.process_changes.store(true, Ordering::Relaxed);
+    pub fn accept_process_updates(&self) {
+        self.process_updates.store(true, Ordering::Relaxed);
     }
 
     fn send_process_list(&self, hash: &str, processes: &[DetectedProcess]) {

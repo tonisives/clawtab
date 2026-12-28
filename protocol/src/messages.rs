@@ -361,13 +361,14 @@ pub enum DesktopMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hash: Option<String>,
     },
-    /// The agents that changed since the list with hash `base`. `pane_ids` is
-    /// the complete new list in order. Sent only to relays that accept it.
+    /// What changed since the list with hash `base`. `pane_ids` is the complete
+    /// new list in order. `processes` has new agents, and the changed fields of
+    /// known ones. Sent only to relays that accept it.
     DetectedProcessesChanged {
         base: String,
         hash: String,
         pane_ids: Vec<String>,
-        processes: Vec<DetectedProcess>,
+        processes: Vec<serde_json::Value>,
     },
     /// Authoritative per-pane agent state used by tmux and remote clients.
     AgentActivity {
@@ -540,7 +541,7 @@ pub enum ServerMessage {
         server_version: String,
         /// The relay accepts `detected_processes_changed`.
         #[serde(default)]
-        process_changes: bool,
+        process_updates: bool,
     },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]

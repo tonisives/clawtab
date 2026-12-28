@@ -1,4 +1,4 @@
-//! Agent list updates that carry only the agents that changed.
+//! Agent list updates that carry only what changed.
 //!
 //! Each list has a hash made by the host. An update names the hash it starts
 //! from, so a receiver holding any other list knows to ask for the full one.
@@ -34,10 +34,29 @@ pub fn process_changes(
             .collect(),
         processes: current
             .iter()
-            .filter(|process| !previous.contains(process))
-            .cloned()
+            .filter_map(|process| {
+                let old = previous.iter().find(|old| old.pane_id == process.pane_id);
+                (old != Some(process)).then(|| changed_fields(old, process))
+            })
             .collect(),
     }
+}
+
+/// The fields that differ from `old`, with null for the ones that are gone.
+/// Prompts can be long, and most updates only move a token count.
+fn changed_fields(old: Option<&DetectedProcess>, process: &DetectedProcess) -> Value {
+    let mut fields = serde_json::to_value(process).unwrap_or_default();
+    let old = serde_json::to_value(old).unwrap_or_default();
+    if let (Some(old), Some(fields)) = (old.as_object(), fields.as_object_mut()) {
+        for (name, value) in old {
+            if !fields.contains_key(name) {
+                fields.insert(name.clone(), Value::Null);
+            } else if name != "pane_id" && fields[name] == *value {
+                fields.remove(name);
+            }
+        }
+    }
+    fields
 }
 
 /// Rebuild the full list message. Works on JSON so fields added by newer hosts survive.
@@ -56,7 +75,16 @@ pub fn apply_process_changes(current: &Value, changes: &Value) -> Option<Value> 
     let processes = changes["pane_ids"]
         .as_array()?
         .iter()
-        .map(|pane| find(changes, pane).or_else(|| find(current, pane)))
+        .map(|pane| match (find(current, pane), find(changes, pane)) {
+            (process, Some(Value::Object(fields))) => {
+                let mut process = process.unwrap_or_else(|| json!({}));
+                let target = process.as_object_mut()?;
+                target.extend(fields);
+                target.retain(|_, value| !value.is_null());
+                Some(process)
+            }
+            (process, _) => process,
+        })
         .collect::<Option<Vec<_>>>()?;
     Some(json!({
         "type": "detected_processes",
@@ -78,6 +106,13 @@ mod tests {
             "tmux_session": "s", "window_name": "w", "log_lines": "", "token_count": tokens,
         }))
         .unwrap()
+    }
+
+    fn titled(pane: &str, title: &str) -> DetectedProcess {
+        DetectedProcess {
+            display_name: Some(title.into()),
+            ..process(pane, 1)
+        }
     }
 
     fn full(processes: &[DetectedProcess]) -> Value {
@@ -111,6 +146,25 @@ mod tests {
             .map(|process| process["pane_id"].as_str().unwrap())
             .collect();
         assert_eq!(sent, ["%4", "%1"]);
+        assert_eq!(
+            apply_process_changes(&full(&old), &changes),
+            Some(full(&new))
+        );
+    }
+
+    #[test]
+    fn known_agents_send_only_the_fields_that_changed() {
+        let old = [titled("%1", "a"), titled("%2", "a"), process("%3", 1)];
+        let new = [titled("%1", "b"), process("%2", 1), process("%3", 2)];
+        let changes = update(&old, &new);
+        assert_eq!(
+            changes["processes"],
+            json!([
+                {"pane_id": "%1", "display_name": "b"},
+                {"pane_id": "%2", "display_name": null},
+                {"pane_id": "%3", "token_count": 2},
+            ])
+        );
         assert_eq!(
             apply_process_changes(&full(&old), &changes),
             Some(full(&new))

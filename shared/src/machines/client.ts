@@ -111,13 +111,16 @@ export let machineState = () => state
 let snapshotContent = ({ id: _id, type: _type, ...content }: MachineMessage) => JSON.stringify(content)
 let sameSnapshot = (previous: MachineMessage | undefined, next: MachineMessage) =>
   !!previous && (previous.hash && next.hash ? previous.hash === next.hash : snapshotContent(previous) === snapshotContent(next))
-// Hosts send only the agents that changed, and the hash of the list the update starts from.
+// Hosts send new agents, the changed fields of known ones (null when a field is gone),
+// and the hash of the list the update starts from.
 // Returns null when this app holds another list.
 let applyProcessChanges = (current: MachineMessage | undefined, changes: MachineMessage): MachineMessage | null => {
   if (!current?.hash) return null
   if (current.hash === changes.hash) return current
   if (current.hash !== changes.base) return null
-  let known = new Map<string, MachineMessage>([...current.processes, ...changes.processes].map((process) => [process.pane_id, process]))
+  let known = new Map<string, MachineMessage>(current.processes.map((process: MachineMessage) => [process.pane_id, process]))
+  for (let fields of changes.processes)
+    known.set(fields.pane_id, Object.fromEntries(Object.entries({ ...known.get(fields.pane_id), ...fields }).filter(([, value]) => value !== null)))
   let processes = changes.pane_ids.map((pane: string) => known.get(pane))
   return processes.every(Boolean) ? { ...current, processes, hash: changes.hash } : null
 }
@@ -432,7 +435,7 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
     try {
       let url = await getUrl()
       if (stopped || current !== attempt) return
-      let ws = new WebSocket(url.replace(/\/(?:v2\/)?ws\?/, "/v2/ws?") + "&managed_sessions=1&process_changes=1")
+      let ws = new WebSocket(url.replace(/\/(?:v2\/)?ws\?/, "/v2/ws?") + "&managed_sessions=1&process_updates=1")
       socket = ws
       lastReceived = Date.now()
       let watchdog = setTimeout(() => {

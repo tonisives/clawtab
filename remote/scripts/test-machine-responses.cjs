@@ -160,6 +160,14 @@ test('a rejected launch leaves the existing process snapshot untouched', async (
 let paneIds = (app) => app.client.machineState().snapshots[machine].detected_processes.processes.map((process) => `${process.pane_id}:${process.token_count}`);
 let refreshes = (app) => app.sent.filter((value) => value.type === 'refresh_processes');
 
+test('an update with only the changed fields keeps the rest of the agent', async () => {
+  let app = await load();
+  await app.reply(undefined, { type: 'detected_processes', hash: 'a', processes: [{ pane_id: '%1', token_count: 1, first_query: 'long prompt', display_name: 'old' }] });
+  await app.reply(undefined, { type: 'detected_processes_changed', base: 'a', hash: 'b', pane_ids: ['%1'], processes: [{ pane_id: '%1', token_count: 2, display_name: null }] });
+  assert.equal(JSON.stringify(app.client.machineState().snapshots[machine].detected_processes.processes), JSON.stringify([{ pane_id: '%1', token_count: 2, first_query: 'long prompt' }]));
+  app.stop();
+});
+
 test('an update with only the changed agents rebuilds the list', async () => {
   let app = await load();
   await app.reply(undefined, { type: 'detected_processes', hash: 'a', processes: [{ pane_id: '%1', token_count: 1 }, { pane_id: '%2', token_count: 1 }, { pane_id: '%3', token_count: 1 }] });
