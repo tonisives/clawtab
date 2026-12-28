@@ -107,7 +107,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         )
         .route(
             "/machines/push-token",
-            post(crate::machines::api::push_token),
+            post(crate::machines::api::push_token).delete(crate::machines::api::remove_push_token),
         )
         .route("/machines", get(crate::machines::api::list))
         .route(

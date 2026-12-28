@@ -11,7 +11,7 @@ mod output;
 mod process_table;
 pub(crate) use process_table::parent_and_program;
 
-pub(crate) use latest_message::latest_agent_message;
+pub(crate) use latest_message::{latest_agent_message, recent_conversation};
 
 pub(crate) use output::{session_announcement, session_from_output};
 

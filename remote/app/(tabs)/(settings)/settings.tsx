@@ -13,7 +13,9 @@ import { EmbeddedMachineNavigation, MachinePageHistoryProvider, MachinePageScree
 import { MachineSetup } from "../../../src/components/MachineSetup"
 import { AccountSettings } from "../../../src/components/settings/AccountSettings"
 import { SharingSettings } from "../../../src/components/settings/SharingSettings"
+import { CallSettings } from "../../../src/components/settings/CallSettings"
 import { TerminalSettings } from "../../../src/components/settings/TerminalSettings"
+import { callsSupported } from "../../../src/lib/calls"
 import { UsageSettings } from "../../../src/components/settings/UsageSettings"
 import { SettingsBottomInset, SettingsGroup, SettingsPage, SettingsRow, styles } from "../../../src/components/settings/SettingsPage"
 import { SettingsNavigation, SettingsVisibility, useSettingsNavigation, type SettingsRoute } from "../../../src/components/settings/navigation"
@@ -52,6 +54,7 @@ export let SettingsHome = () => {
     <View style={styles.section}>
       <Text style={styles.sectionTitle}>Preferences & integrations</Text>
       <SettingsGroup>
+        {callsSupported && <SettingsRow title="Calls" detail="Let agents ring this phone" onPress={open("calls")} />}
         <SettingsRow title="Terminal" detail="Recent pane cache" onPress={open("terminal")} />
         <SettingsRow title="API tokens" detail="Automations and external triggers" onPress={open("tokens")} disabled={unavailable} />
       </SettingsGroup>
@@ -67,6 +70,7 @@ let pages = {
   machines: { title: "Manage machines", component: MachineSettings },
   sharing: { title: "Shared access", component: SharingSettings },
   terminal: { title: "Terminal", component: TerminalSettings },
+  calls: { title: "Calls", component: CallSettings },
   tokens: { title: "API tokens", component: TokenSettings },
 }
 type SettingsScreenProps = {

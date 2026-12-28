@@ -19,7 +19,7 @@
     "scheme": "clawtab",
     "ios": {
       "supportsTablet": true,
-      "deploymentTarget": "16.4",
+      "deploymentTarget": "17.0",
       "bundleIdentifier": "cc.clawtab",
       "buildNumber": "6",
       "usesAppleSignIn": true,
@@ -29,6 +29,11 @@
           "UIInterfaceOrientationLandscapeLeft",
           "UIInterfaceOrientationLandscapeRight"
         ],
+        "UIBackgroundModes": [
+          "audio",
+          "voip"
+        ],
+        "NSMicrophoneUsageDescription": "ClawTab uses the microphone while you talk to an agent on a call.",
         "ITSAppUsesNonExemptEncryption": false
       },
       "entitlements": {
@@ -56,6 +61,7 @@
     "plugins": [
       "./plugins/withIapPreflightFix",
       "./plugins/with-native-answer",
+      "./plugins/with-calls",
       "./plugins/with-ios-simulator-keychain",
       "expo-router",
       [

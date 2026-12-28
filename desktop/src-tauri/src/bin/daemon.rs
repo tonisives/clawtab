@@ -807,6 +807,19 @@ async fn handle_ipc_command(
                 Err(error) => IpcResponse::Error(error),
             }
         }
+        IpcCommand::AgentCalls { pane_id, allowed } => {
+            let result = allowed
+                .map_or(Ok(()), |allowed| {
+                    clawtab_lib::calls::set_allowed(settings, &pane_id, allowed)
+                })
+                .and_then(|()| clawtab_lib::calls::is_allowed(settings, &pane_id));
+            match result {
+                Ok(allowed) => {
+                    IpcResponse::HostResult(serde_json::json!({"pane_id":pane_id,"calls":allowed}))
+                }
+                Err(error) => IpcResponse::Error(error),
+            }
+        }
         IpcCommand::SetSessionTaskTitle {
             provider,
             session_id,

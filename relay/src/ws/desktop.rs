@@ -201,9 +201,13 @@ async fn handle_message(state: &AppState, user_id: Uuid, device_id: Uuid, text: 
             let state = state.clone();
             let record = record.clone();
             tokio::spawn(async move {
+                let rang = crate::ws::push::ring_phones(&state, user_id, device_id, &record).await;
                 let result =
-                    crate::ws::push::handle_message_push(&state, user_id, device_id, &record).await;
-                let receipt = serde_json::json!({"type":"message_delivery_receipt","message_id":record["id"],"status":if result.is_ok(){"sent"}else{"failed"},"error":result.err()});
+                    crate::ws::push::handle_message_push(&state, user_id, device_id, &record, rang)
+                        .await;
+                // A phone that rang has the question, even without permission for notifications.
+                let result = if rang { Ok(()) } else { result };
+                let receipt = serde_json::json!({"type":"message_delivery_receipt","message_id":record["id"],"status":if result.is_ok(){"sent"}else{"failed"},"rang":rang,"error":result.err()});
                 if let Some(host) = state.machines.read().await.hosts.get(&device_id) {
                     let _ = host.tx.try_send(receipt.to_string());
                 }

@@ -11,9 +11,7 @@ pub fn set_pinned_item(
 ) -> Result<Vec<String>, String> {
     let key = normalize_pinned_item_key(key).ok_or_else(|| "invalid pin key".to_string())?;
     let pane_identity = if pinned {
-        key.strip_prefix("pane:")
-            .map(resolve_pane_pin_identity)
-            .transpose()?
+        key.strip_prefix("pane:").map(pane_identity).transpose()?
     } else {
         None
     };
@@ -58,7 +56,7 @@ pub fn merge_pinned_items(
                 continue;
             }
             crate::terminal_backend::set_pane_pinned(pane_id, true)?;
-            let identity = resolve_pane_pin_identity(pane_id)?;
+            let identity = pane_identity(pane_id)?;
             guard
                 .pinned_pane_identities
                 .insert(pane_id.to_string(), identity);
@@ -81,7 +79,7 @@ pub fn get_pinned_items(settings: &Arc<Mutex<AppSettings>>) -> Vec<String> {
             valid_items.push(key);
             continue;
         };
-        let Ok(identity) = resolve_pane_pin_identity(pane_id) else {
+        let Ok(identity) = pane_identity(pane_id) else {
             changed = true;
             continue;
         };
@@ -115,14 +113,15 @@ pub fn get_pinned_items(settings: &Arc<Mutex<AppSettings>>) -> Vec<String> {
     guard.pinned_items.clone()
 }
 
-fn resolve_pane_pin_identity(pane_id: &str) -> Result<String, String> {
+/// Tells a pane from a later one that got the same number.
+pub(crate) fn pane_identity(pane_id: &str) -> Result<String, String> {
     if crate::managed::is_managed(pane_id) {
         return Ok(crate::terminal_backend::info(pane_id)?.id);
     }
     let output = crate::debug_spawn::run_logged(
         "tmux",
         &["display-message", "-t", pane_id, "-p", "#{pid}:#{pane_pid}"],
-        "shared_state::resolve_pane_pin_identity",
+        "shared_state::pane_identity",
     )
     .map_err(|error| format!("failed to inspect tmux pane: {error}"))?;
     if !output.status.success() {

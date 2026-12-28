@@ -211,6 +211,9 @@ pub struct AppSettings {
     /// from inheriting a pin after a tmux server restart.
     #[serde(default)]
     pub pinned_pane_identities: HashMap<String, String>,
+    /// Which agents may ring the owner's phone, and the voice that answers.
+    #[serde(default)]
+    pub calls: crate::calls::CallSettings,
     /// User-configurable desktop keyboard shortcuts.
     pub shortcuts: ShortcutSettings,
     /// When false, suppresses local macOS notifications for Claude questions.
@@ -286,6 +289,7 @@ impl Default for AppSettings {
             session_task_titles: Default::default(),
             pinned_items: Vec::new(),
             pinned_pane_identities: HashMap::new(),
+            calls: Default::default(),
             shortcuts: ShortcutSettings::default(),
             notify_questions_local: true,
             enhanced_notifications: Default::default(),

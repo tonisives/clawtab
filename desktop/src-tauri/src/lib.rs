@@ -11,6 +11,7 @@ pub mod agent_plugins;
 pub mod agent_session;
 #[cfg(feature = "desktop")]
 mod browser;
+pub mod calls;
 mod claude_usage;
 #[cfg(feature = "desktop")]
 mod commands;

@@ -19,6 +19,9 @@ enum MediaCommand {
 }
 
 pub async fn execute(value: Value) -> Result<Value, String> {
+    if crate::calls::is_command(&value) {
+        return crate::calls::execute(value);
+    }
     let service = service().ok_or("Message service unavailable")?;
     if value["op"] == "media" {
         let MediaCommand::Media {

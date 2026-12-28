@@ -4,6 +4,7 @@ import { terminalCache } from "../lib/terminalCache";
 import { create } from "zustand"
 import * as api from "../api/client"
 import { clearCache } from "../lib/jobCache"
+import { disableCalls } from "../lib/calls"
 
 interface AuthState {
   isAuthenticated: boolean
@@ -92,6 +93,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    await disableCalls().catch(() => {})
     await api.clearTokens()
     await clearCache(get().userId)
     terminalCache.clear(); clearMessageShellCache()

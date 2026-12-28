@@ -82,6 +82,12 @@ pub enum IpcCommand {
         key: String,
         pinned: bool,
     },
+    /// Reads whether an agent may call, after changing it when allowed is given.
+    AgentCalls {
+        pane_id: String,
+        #[serde(default)]
+        allowed: Option<bool>,
+    },
     SetSessionTaskTitle {
         provider: crate::agent_session::ProcessProvider,
         session_id: String,

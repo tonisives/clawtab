@@ -30,6 +30,9 @@ fn print_usage() {
     eprintln!("  login [--provider google|apple | --email EMAIL] [--relay URL] [--no-browser]  Replace the current account");
     eprintln!("Commands (require daemon):");
     eprintln!("  message <send|list|get|wait|reply|cancel|focus|show|settings|templates>  Messages and human input");
+    eprintln!(
+        "  call QUESTION [--about TEXT] [--wait]  Ring the owner's phone from a pinned agent"
+    );
     eprintln!("  jobs              Manage configured jobs");
     eprintln!("  move help         Move a conversation or verify machine/client identities");
     eprintln!(
@@ -59,6 +62,9 @@ fn print_usage() {
     eprintln!("  agent rename <pane_id> <title>            Rename an agent pane");
     eprintln!("  agent pin [pane_id]                       Pin an agent across ClawTab");
     eprintln!("  agent unpin [pane_id]                     Unpin an agent across ClawTab");
+    eprintln!(
+        "  agent calls [on|off] [pane_id]            Show or change whether an agent may call"
+    );
     eprintln!(
         "  agent task-title <provider> <session_id> <title>  Update a conversation task label"
     );
@@ -154,6 +160,9 @@ fn print_agent_usage() {
     eprintln!("  agent rename <pane_id> <title>            Rename an agent pane");
     eprintln!("  agent pin [pane_id]                       Pin an agent across ClawTab");
     eprintln!("  agent unpin [pane_id]                     Unpin an agent across ClawTab");
+    eprintln!(
+        "  agent calls [on|off] [pane_id]            Show or change whether an agent may call"
+    );
     eprintln!(
         "  agent task-title <provider> <session_id> <title>  Update a conversation task label"
     );
@@ -688,6 +697,7 @@ fn is_agent_subcommand(command: &str) -> bool {
             | "hooks"
             | "pin"
             | "unpin"
+            | "calls"
             | "actions"
             | "action"
     )
@@ -748,6 +758,13 @@ async fn main() {
             message_args.clear();
         }
         match clawtab_lib::nfn::cli::message(&message_args).await {
+            Ok(value) => println!("{value}"),
+            Err(error) => exit_error(&error),
+        }
+        return;
+    }
+    if raw_args.get(1).is_some_and(|arg| arg == "call") {
+        match clawtab_lib::nfn::cli::phone_call(&raw_args[2..]).await {
             Ok(value) => println!("{value}"),
             Err(error) => exit_error(&error),
         }
@@ -1205,6 +1222,22 @@ async fn main() {
                 key: format!("pane:{pane_id}"),
                 pinned: command == "pin",
             })
+        }
+        "calls" => {
+            let (allowed, pane) = match args.get(2).map(String::as_str) {
+                Some("on") => (Some(true), args.get(3)),
+                Some("off") => (Some(false), args.get(3)),
+                _ => (None, args.get(2)),
+            };
+            if args.len() > 3 + usize::from(allowed.is_some()) {
+                exit_error("Usage: cwt agent calls [on|off] [pane_id]");
+            }
+            let pane_id = pane.cloned().unwrap_or_else(|| {
+                env::var("CLAWTAB_SESSION_ID")
+                    .or_else(|_| env::var("TMUX_PANE"))
+                    .unwrap_or_else(|_| exit_error("Pass a pane ID outside a tmux pane"))
+            });
+            Target::Daemon(IpcCommand::AgentCalls { pane_id, allowed })
         }
         "ai-rename" => {
             if args.len() != 3 {

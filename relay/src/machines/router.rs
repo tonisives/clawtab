@@ -468,6 +468,7 @@ pub async fn host_event(
                     | "host_response"
                     | "messages_changed"
                     | "message_notification"
+                    | "call_event"
             )
         {
             continue;
