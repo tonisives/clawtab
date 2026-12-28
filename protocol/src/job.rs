@@ -309,7 +309,7 @@ pub enum TerminalBackend {
     Managed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DetectedProcess {
     #[serde(default)]
     pub backend: TerminalBackend,

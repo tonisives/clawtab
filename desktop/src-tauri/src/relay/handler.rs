@@ -28,6 +28,20 @@ pub async fn handle_incoming(
     event_sink: &dyn EventSink,
 ) -> Option<String> {
     let incoming: serde_json::Value = serde_json::from_str(text).ok()?;
+    // Sent by the relay itself, which has no signing identity.
+    if matches!(
+        incoming["type"].as_str(),
+        Some("welcome" | "resend_processes")
+    ) {
+        if let Some(handle) = ctx.relay.lock().as_ref() {
+            if incoming["type"] == "resend_processes" {
+                handle.resend_processes();
+            } else if incoming["process_changes"] == true {
+                handle.accept_process_changes();
+            }
+        }
+        return None;
+    }
     if incoming["type"] == "message_delivery_receipt" {
         if let (Some(service), Some(id), Some(status)) = (
             crate::nfn::service(),
@@ -395,7 +409,17 @@ async fn dispatch_message(
                 pty_manager,
             )
             .await;
-            Some(DesktopMessage::DetectedProcesses { id, processes })
+            // Other clients follow the shared list, so move it forward first.
+            let hash = ctx
+                .relay
+                .lock()
+                .as_ref()
+                .map(|handle| handle.send_processes(processes.clone()));
+            Some(DesktopMessage::DetectedProcesses {
+                id,
+                processes,
+                hash,
+            })
         }
         ClientMessage::SubscribePty {
             id,

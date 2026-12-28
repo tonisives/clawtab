@@ -4,6 +4,7 @@ mod reconnect_tests;
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,7 +12,9 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use clawtab_protocol::{AgentActivity, DesktopMessage, JobStatus as RemoteJobStatus, RemoteJob};
+use clawtab_protocol::{
+    AgentActivity, DesktopMessage, DetectedProcess, JobStatus as RemoteJobStatus, RemoteJob,
+};
 
 use crate::config::jobs::{Job, JobStatus, JobsConfig};
 use crate::pty::SharedPtyManager;
@@ -30,9 +33,28 @@ pub struct RelayHandle {
     /// Agent activity last sent on this connection. A new connection starts
     /// empty, so the relay gets the current state again after a reconnect.
     last_activity: Mutex<Option<Vec<AgentActivity>>>,
+    /// Agent list last sent on this connection, with its hash.
+    last_processes: Mutex<Option<(String, Vec<DetectedProcess>)>>,
+    /// The relay accepts updates that carry only the agents that changed.
+    process_changes: AtomicBool,
 }
 
 impl RelayHandle {
+    fn new(
+        tx: mpsc::Sender<String>,
+        cancel: tokio_util::sync::CancellationToken,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> Self {
+        Self {
+            tx,
+            cancel,
+            shutdown,
+            last_activity: Mutex::default(),
+            last_processes: Mutex::default(),
+            process_changes: AtomicBool::new(false),
+        }
+    }
+
     pub fn send_raw(&self, message: String) -> Result<(), String> {
         self.tx
             .try_send(message)
@@ -67,6 +89,43 @@ impl RelayHandle {
         }
         *last = Some(activity.clone());
         self.send_message(&DesktopMessage::AgentActivity { activity });
+    }
+
+    /// Send the agents that changed since the last list on this connection, or
+    /// the full list when the relay has none. Returns the hash of the list.
+    pub fn send_processes(&self, processes: Vec<DetectedProcess>) -> String {
+        let hash = clawtab_protocol::process_list_hash(&processes);
+        let mut last = self.last_processes.lock();
+        match last.as_ref() {
+            Some((base, _)) if *base == hash => return hash,
+            Some((base, previous)) if self.process_changes.load(Ordering::Relaxed) => {
+                self.send_message(&clawtab_protocol::process_changes(
+                    base, previous, &hash, &processes,
+                ));
+            }
+            _ => self.send_process_list(&hash, &processes),
+        }
+        *last = Some((hash.clone(), processes));
+        hash
+    }
+
+    /// Send the last list in full, after the relay could not apply an update.
+    pub fn resend_processes(&self) {
+        if let Some((hash, processes)) = self.last_processes.lock().as_ref() {
+            self.send_process_list(hash, processes);
+        }
+    }
+
+    pub fn accept_process_changes(&self) {
+        self.process_changes.store(true, Ordering::Relaxed);
+    }
+
+    fn send_process_list(&self, hash: &str, processes: &[DetectedProcess]) {
+        self.send_message(&DesktopMessage::DetectedProcesses {
+            id: "daemon_process_snapshot".to_string(),
+            processes: processes.to_vec(),
+            hash: Some(hash.to_string()),
+        });
     }
 
     /// Disconnect from the relay server.
@@ -452,12 +511,7 @@ async fn attempt_session(
             // disconnects also cancel the parent and stop the reconnect loop.
             let shutdown = tokio_util::sync::CancellationToken::new();
             let cancel = shutdown.child_token();
-            let handle = RelayHandle {
-                tx: tx.clone(),
-                cancel: cancel.clone(),
-                shutdown: shutdown.clone(),
-                last_activity: Mutex::new(None),
-            };
+            let handle = RelayHandle::new(tx.clone(), cancel.clone(), shutdown.clone());
 
             push_full_state(&handle, jobs_config, job_status);
             let processes = crate::process_snapshot::detect_processes_snapshot(
@@ -466,10 +520,7 @@ async fn attempt_session(
                 pty_manager,
             )
             .await;
-            handle.send_message(&DesktopMessage::DetectedProcesses {
-                id: "desktop_process_snapshot".to_string(),
-                processes,
-            });
+            handle.send_processes(processes);
             let pane_ids: Vec<String> = auto_yes_panes.lock().iter().cloned().collect();
             handle.send_message(&DesktopMessage::AutoYesPanes { pane_ids });
             if !install_relay_handle(ctx, handle) {

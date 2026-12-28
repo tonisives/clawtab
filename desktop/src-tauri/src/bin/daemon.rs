@@ -398,11 +398,9 @@ fn main() {
             let agent_activity = Arc::clone(&agent_activity);
             let settings = Arc::clone(&settings);
             tokio::spawn(async move {
-                let mut last_snapshot_json = String::new();
                 let mut last_pins_json = String::new();
                 loop {
                     if relay.lock().is_none() {
-                        last_snapshot_json.clear();
                         last_pins_json.clear();
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                         continue;
@@ -413,18 +411,8 @@ fn main() {
                         &pty_manager,
                     )
                     .await;
-                    let snapshot_json = serde_json::to_string(&processes).unwrap_or_default();
-                    if snapshot_json != last_snapshot_json {
-                        last_snapshot_json = snapshot_json;
-                        let guard = relay.lock();
-                        if let Some(handle) = guard.as_ref() {
-                            handle.send_message(
-                                &clawtab_protocol::DesktopMessage::DetectedProcesses {
-                                    id: "daemon_process_snapshot".to_string(),
-                                    processes,
-                                },
-                            );
-                        }
+                    if let Some(handle) = relay.lock().as_ref() {
+                        handle.send_processes(processes);
                     }
                     let activity = agent_activity.lock().clone();
                     if let Some(handle) = relay.lock().as_ref() {
