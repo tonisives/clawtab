@@ -62,3 +62,19 @@ test('table rows stay together in one block that scrolls sideways', () => {
   assert.deepEqual(tables.map(text), ['  ┌────┬────┐\n  │ a  │ b  │\n  └────┴────┘']);
   assert.equal(parent.children.map(text).join(''), '⏺ Result\n  ┌────┬────┐\n  │ a  │ b  │\n  └────┴────┘\n  Done');
 });
+
+test('unused rows above the input of a full-screen agent are not shown', () => {
+  const render = raw => {
+    const node = (tag, className, text) => ({ tag, className, text: text || '', style: {}, children: [], append(child) { this.children.push(child); } });
+    const parent = { replaceChildren(fragment) { this.children = fragment.children; } };
+    vm.runInNewContext(code + '\nrenderAnsi(parent, raw);', { URL, parent, raw, el: node, externalLink: () => assert.fail(),
+      document: { createDocumentFragment: () => node('fragment'), createTextNode: text => node('text', '', text) } });
+    return parent.children;
+  };
+  const text = nodes => nodes.map(item => item.text + text(item.children)).join('');
+  const input = [rule, '❯ ', rule].join('\n');
+  const nodes = render('⏺ Ready\n' + '   \n'.repeat(30) + '\x1b[31m\n' + '\n'.repeat(28) + input);
+  assert.equal(text(nodes), '⏺ Ready\n\n\n' + input);
+  assert.equal(nodes.find(item => item.text === rule).style.color, '#ff6b6b', 'colors set in a removed row still apply');
+  assert.equal(text(render('one\n\n\ntwo')), 'one\n\n\ntwo');
+});
