@@ -7,15 +7,7 @@ fn connection() -> (RelayHandle, mpsc::Receiver<String>) {
     let (tx, rx) = mpsc::channel(1);
     let shutdown = CancellationToken::new();
     let cancel = shutdown.child_token();
-    (
-        RelayHandle {
-            tx,
-            cancel,
-            shutdown,
-            last_activity: Default::default(),
-        },
-        rx,
-    )
+    (RelayHandle::new(tx, cancel, shutdown), rx)
 }
 
 fn activity(working: bool, at: u64) -> Vec<crate::ipc::AgentActivity> {
@@ -85,4 +77,52 @@ fn activity_is_sent_once_until_it_changes_or_the_connection_is_new() {
     let (reconnected, mut rx) = connection();
     reconnected.send_activity(&activity(false, 3));
     assert!(rx.try_recv().is_ok());
+}
+
+fn agents(tokens: u64) -> Vec<clawtab_protocol::DetectedProcess> {
+    [("%1", 1), ("%2", tokens)]
+        .map(|(pane, tokens)| {
+            serde_json::from_value(serde_json::json!({
+                "pane_id": pane, "cwd": "/", "version": "", "provider": "claude",
+                "can_fork_session": true, "can_send_skills": true, "can_inject_secrets": true,
+                "tmux_session": "s", "window_name": "w", "log_lines": "", "token_count": tokens,
+            }))
+            .unwrap()
+        })
+        .to_vec()
+}
+
+fn next(rx: &mut mpsc::Receiver<String>) -> serde_json::Value {
+    rx.try_recv()
+        .map(|text| serde_json::from_str(&text).unwrap())
+        .unwrap_or_default()
+}
+
+#[test]
+fn only_changed_agents_are_sent_once_the_relay_accepts_them() {
+    let (handle, mut rx) = connection();
+    let first = handle.send_processes(agents(1));
+    assert_eq!(next(&mut rx)["type"], "detected_processes");
+    handle.send_processes(agents(1));
+    assert!(next(&mut rx).is_null());
+
+    // A relay without support keeps getting the full list.
+    let second = handle.send_processes(agents(2));
+    assert_eq!(next(&mut rx)["type"], "detected_processes");
+    assert_ne!(first, second);
+
+    handle.accept_process_changes();
+    let third = handle.send_processes(agents(3));
+    let update = next(&mut rx);
+    assert_eq!(update["type"], "detected_processes_changed");
+    assert_eq!(update["base"], second);
+    assert_eq!(update["hash"], third);
+    assert_eq!(update["processes"].as_array().unwrap().len(), 1);
+    assert_eq!(update["processes"][0]["pane_id"], "%2");
+
+    handle.resend_processes();
+    let full = next(&mut rx);
+    assert_eq!(full["type"], "detected_processes");
+    assert_eq!(full["hash"], third);
+    assert_eq!(full["processes"].as_array().unwrap().len(), 2);
 }

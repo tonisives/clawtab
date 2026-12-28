@@ -156,3 +156,31 @@ test('a rejected launch leaves the existing process snapshot untouched', async (
   assert.equal(app.client.machineProcesses().length, 2);
   app.stop();
 });
+
+let paneIds = (app) => app.client.machineState().snapshots[machine].detected_processes.processes.map((process) => `${process.pane_id}:${process.token_count}`);
+let refreshes = (app) => app.sent.filter((value) => value.type === 'refresh_processes');
+
+test('an update with only the changed agents rebuilds the list', async () => {
+  let app = await load();
+  await app.reply(undefined, { type: 'detected_processes', hash: 'a', processes: [{ pane_id: '%1', token_count: 1 }, { pane_id: '%2', token_count: 1 }, { pane_id: '%3', token_count: 1 }] });
+  await app.reply(undefined, { type: 'detected_processes_changed', base: 'a', hash: 'b', pane_ids: ['%4', '%3', '%1'], processes: [{ pane_id: '%4', token_count: 1 }, { pane_id: '%1', token_count: 2 }] });
+  assert.deepEqual([...paneIds(app)], ['%4:1', '%3:1', '%1:2']);
+  let snapshots = app.client.machineState().snapshots;
+  await app.reply(undefined, { type: 'detected_processes_changed', base: 'a', hash: 'b', pane_ids: ['%1'], processes: [] });
+  assert.equal(app.client.machineState().snapshots, snapshots);
+  assert.equal(refreshes(app).length, 0);
+  app.stop();
+});
+
+test('an update that does not match the held list asks once for the full list', async () => {
+  let app = await load();
+  await app.reply(undefined, { type: 'detected_processes', hash: 'a', processes: [{ pane_id: '%1', token_count: 1 }] });
+  for (let [base, hash] of [['b', 'c'], ['c', 'd']])
+    await app.reply(undefined, { type: 'detected_processes_changed', base, hash, pane_ids: ['%1'], processes: [{ pane_id: '%1', token_count: 9 }] });
+  assert.deepEqual([...paneIds(app)], ['%1:1']);
+  assert.deepEqual(refreshes(app).map((value) => value.machine_id), [machine]);
+  await app.reply(undefined, { type: 'detected_processes', hash: 'd', processes: [{ pane_id: '%1', token_count: 9 }] });
+  await app.reply(undefined, { type: 'detected_processes_changed', base: 'd', hash: 'e', pane_ids: ['%1'], processes: [{ pane_id: '%1', token_count: 10 }] });
+  assert.deepEqual([...paneIds(app)], ['%1:10']);
+  app.stop();
+});
