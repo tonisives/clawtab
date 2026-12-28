@@ -181,7 +181,7 @@ fn send_welcome(tx: &mpsc::Sender<String>, device_id: Uuid) {
     if let Ok(json) = serde_json::to_string(&ServerMessage::Welcome {
         connection_id: device_id.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
-        process_changes: true,
+        process_updates: true,
     }) {
         let _ = tx.try_send(json);
     }

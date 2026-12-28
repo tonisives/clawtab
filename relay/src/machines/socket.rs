@@ -14,7 +14,7 @@ pub struct Auth {
     token: String,
     channel: Option<String>,
     managed_sessions: Option<String>,
-    process_changes: Option<String>,
+    process_updates: Option<String>,
 }
 pub async fn connect(
     State(state): State<AppState>,
@@ -34,7 +34,7 @@ pub async fn connect(
                 claims.sub,
                 auth.channel.as_deref() == Some("transfer"),
                 auth.managed_sessions.as_deref() == Some("1"),
-                auth.process_changes.as_deref() == Some("1"),
+                auth.process_updates.as_deref() == Some("1"),
             )
         }))
 }
@@ -44,7 +44,7 @@ async fn run(
     user: Uuid,
     transfers_only: bool,
     managed_sessions: bool,
-    process_changes: bool,
+    process_updates: bool,
 ) {
     let client = Uuid::new_v4();
     let (tx, rx) = mpsc::channel(512);
@@ -64,7 +64,7 @@ async fn run(
                 transfers_only,
                 managed_sessions,
                 // Other clients get a filtered list, which updates do not describe.
-                process_changes: process_changes && managed_sessions,
+                process_updates: process_updates && managed_sessions,
                 cancel: cancel.clone(),
             },
         );

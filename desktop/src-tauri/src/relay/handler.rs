@@ -36,8 +36,8 @@ pub async fn handle_incoming(
         if let Some(handle) = ctx.relay.lock().as_ref() {
             if incoming["type"] == "resend_processes" {
                 handle.resend_processes();
-            } else if incoming["process_changes"] == true {
-                handle.accept_process_changes();
+            } else if incoming["process_updates"] == true {
+                handle.accept_process_updates();
             }
         }
         return None;

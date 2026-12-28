@@ -112,14 +112,16 @@ fn only_changed_agents_are_sent_once_the_relay_accepts_them() {
     assert_eq!(next(&mut rx)["type"], "detected_processes");
     assert_ne!(first, second);
 
-    handle.accept_process_changes();
+    handle.accept_process_updates();
     let third = handle.send_processes(agents(3));
     let update = next(&mut rx);
     assert_eq!(update["type"], "detected_processes_changed");
     assert_eq!(update["base"], second);
     assert_eq!(update["hash"], third);
-    assert_eq!(update["processes"].as_array().unwrap().len(), 1);
-    assert_eq!(update["processes"][0]["pane_id"], "%2");
+    assert_eq!(
+        update["processes"],
+        serde_json::json!([{"pane_id": "%2", "token_count": 3}])
+    );
 
     handle.resend_processes();
     let full = next(&mut rx);
