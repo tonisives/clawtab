@@ -7,10 +7,7 @@ fn connection() -> (RelayHandle, mpsc::Receiver<String>) {
     let (tx, rx) = mpsc::channel(1);
     let shutdown = CancellationToken::new();
     let cancel = shutdown.child_token();
-    (
-        RelayHandle::new(tx, cancel, shutdown),
-        rx,
-    )
+    (RelayHandle::new(tx, cancel, shutdown), rx)
 }
 
 fn activity(working: bool, at: u64) -> Vec<crate::ipc::AgentActivity> {

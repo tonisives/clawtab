@@ -508,7 +508,12 @@ pub async fn host_event(
                     visible.then(|| message.clone())
                 })
             }
-            None => Some(changes.filter(|_| process_changes).unwrap_or(&message).clone()),
+            None => Some(
+                changes
+                    .filter(|_| process_changes)
+                    .unwrap_or(&message)
+                    .clone(),
+            ),
         };
         let Some(payload) = payload else {
             continue;
