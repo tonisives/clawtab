@@ -550,6 +550,18 @@
     });
     return joined;
   }
+  // Full-screen agents keep their input at the bottom of the host pane. The unused
+  // rows above it can fill a phone screen, so keep at most two of them.
+  function limitBlankRows(lines) {
+    const kept = [];
+    let blank = 0, codes = "";
+    for (const line of lines) {
+      blank = stripAnsi(line).trim() ? 0 : blank + 1;
+      if (blank > 2) { codes += keepCodes(line); continue; }
+      kept.push(codes + line); codes = "";
+    }
+    return kept;
+  }
   function renderAnsi(parent, raw) {
     // Match the palette in shared/util/ansi.ts, using text nodes for terminal output.
     const palette = ["#4a4a4a", "#ff6b6b", "#69db7c", "#ffd43b", "#74c0fc", "#da77f2", "#66d9e8", "#dee2e6", "#868e96", "#ff8787", "#8ce99a", "#ffe066", "#a5d8ff", "#e599f7", "#99e9f2", "#f8f9fa"];
@@ -565,7 +577,7 @@
     while (lines.length && !stripAnsi(lines[lines.length - 1]).trim()) lines.pop();
     let prefix = "";
     while (lines.length && !stripAnsi(lines[0]).trim()) prefix += (lines.shift().match(/\x1b\[[0-?]*[ -/]*[@-~]/g) || []).join("");
-    const shown = joinClaudeRows(lines);
+    const shown = joinClaudeRows(limitBlankRows(lines));
     const visibleRows = shown.map(line => stripAnsi(line).trimEnd());
     const text = prefix + shown.join("\n"), fragment = document.createDocumentFragment();
     let row = 0, hyperlink, table;
