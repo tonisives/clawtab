@@ -5,10 +5,11 @@ import { compactAgentSelectionLabel } from "../util/agent";
 import { resourceLabel, splitResource } from "../machines/client";
 import { MachineMark } from "../machines/Badge";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, useWindowDimensions } from "react-native";
+import { Animated, View, Text, TextInput, TouchableOpacity, StyleSheet, Platform, useWindowDimensions } from "react-native";
 import type { DetectedProcess } from "../types/process";
 import { resolveProcessAgentState } from "../types/process";
 import { PopupMenu } from "./PopupMenu";
+import { usePulse } from "./StatusBadge";
 import { compactProcessQuery, processDisplayTitle, shortenPath, timeAgo } from "../util/format";
 import { Tooltip } from "./Tooltip";
 import { colors } from "../theme/colors";
@@ -113,16 +114,19 @@ export function ProcessCard({
       ? "Question"
       : effectiveAgentState === "working"
         ? "Working"
-        : "Finished";
-  const agentStatusIcon = effectiveAgentState === "alert" || effectiveAgentState === "asking" ? "!" : effectiveAgentState === "working" ? "*" : "\u2713";
+        : effectiveAgentState === "background"
+          ? "Waiting on background work"
+          : "Finished";
+  const agentStatusIcon = effectiveAgentState === "alert" || effectiveAgentState === "asking" ? "!" : effectiveAgentState === "working" ? "*" : effectiveAgentState === "background" ? "\u25cc" : "\u2713";
   const agentStatusStyle = effectiveAgentState === "alert"
     ? styles.statusIconAlert
     : effectiveAgentState === "asking"
       ? styles.statusIconQuestion
-      : effectiveAgentState === "working"
+      : effectiveAgentState === "working" || effectiveAgentState === "background"
         ? autoYesActive ? styles.statusIconAutoYesWorking : styles.statusIconWorking
         : styles.statusIconFinished;
 
+  const workingPulse = usePulse(effectiveAgentState === "working" && !transient);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
@@ -133,7 +137,7 @@ export function ProcessCard({
   const canRename = !!(onRename || onSaveName) && !transient;
 
   useEffect(() => {
-    if (agentState === "alert" || agentState === "asking" || agentState === "working" || transient) return;
+    if (agentState === "alert" || agentState === "asking" || agentState === "working" || agentState === "background" || transient) return;
     setActivityClock(Date.now());
     const timer = setInterval(() => setActivityClock(Date.now()), 2_000);
     return () => clearInterval(timer);
@@ -205,12 +209,12 @@ export function ProcessCard({
     ]} />
   ) : (
     <Tooltip label={agentStatusLabel}>
-      <Text
+      <Animated.Text
         accessibilityLabel={agentStatusLabel}
-        style={[styles.statusIcon, agentStatusStyle, alertSize ? styles.statusIconWithSize : null]}
+        style={[styles.statusIcon, agentStatusStyle, alertSize ? styles.statusIconWithSize : null, workingPulse]}
       >
         {agentStatusIcon}{alertSize ? ` ${alertSize}` : ""}
-      </Text>
+      </Animated.Text>
     </Tooltip>
   );
 

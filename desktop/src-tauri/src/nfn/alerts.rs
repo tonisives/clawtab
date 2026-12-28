@@ -105,6 +105,7 @@ mod tests {
             last_input_at_ms: None,
             working: body.is_none(),
             asking: false,
+            background: false,
             alert: body.map(str::to_owned),
         }]
     }

@@ -189,6 +189,7 @@ mod tests {
             last_input_at_ms: None,
             working,
             asking,
+            background: false,
             alert: None,
         }
     }

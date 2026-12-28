@@ -760,7 +760,11 @@ fn find_yes_option(options: &[QuestionOption]) -> Option<String> {
 /// Runs the question detection loop. The idle path is intentionally conservative:
 /// question detection is expensive because it scans tmux panes and captures output,
 /// so we back off heavily when there are no active prompts to watch.
-#[allow(clippy::cognitive_complexity, clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(
+    clippy::cognitive_complexity,
+    clippy::too_many_arguments,
+    clippy::too_many_lines
+)]
 pub async fn question_detection_loop(
     settings: Arc<Mutex<AppSettings>>,
     jobs_config: Arc<Mutex<JobsConfig>>,
@@ -1974,6 +1978,7 @@ impl ActivityTracker {
                     last_input_at_ms: self.last_input_at_ms.get(pane_id).copied(),
                     working: working && alert.is_none(),
                     asking,
+                    background: hook_state.waiting_on_background && !asking && alert.is_none(),
                     alert,
                 });
                 continue;
@@ -1993,6 +1998,7 @@ impl ActivityTracker {
                 last_input_at_ms: self.last_input_at_ms.get(pane_id).copied(),
                 working: working && !asking && alert.is_none(),
                 asking,
+                background: false,
                 alert,
             });
         }
