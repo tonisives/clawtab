@@ -236,7 +236,9 @@ pub struct JobSummary {
 /// visible agent UI has a repeated color-only animation, and it is not asking
 /// a question. Echoed input and layout reflows are ignored. `asking` is
 /// independent so a window containing both kinds of panes can render both
-/// indicators. `alert` carries provider errors and session health warnings.
+/// indicators. `background` means the agent has stopped but resumes by itself
+/// when its background work finishes. `alert` carries provider errors and
+/// session health warnings.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AgentActivity {
     pub pane_id: String,
@@ -248,6 +250,8 @@ pub struct AgentActivity {
     pub last_input_at_ms: Option<u64>,
     pub working: bool,
     pub asking: bool,
+    #[serde(default)]
+    pub background: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<String>,
 }
@@ -695,6 +699,7 @@ mod tests {
             last_input_at_ms: Some(1_690_000_000_000),
             working: true,
             asking: false,
+            background: false,
             alert: None,
         }];
 

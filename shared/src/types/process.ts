@@ -78,10 +78,11 @@ export type AgentActivity = {
   pane_id: string;
   working: boolean;
   asking: boolean;
+  background?: boolean;
   alert?: string;
 };
 
-export type ProcessAgentState = "working" | "asking" | "alert" | "finished";
+export type ProcessAgentState = "working" | "asking" | "alert" | "background" | "finished";
 
 export function resolveProcessAgentState(state: ProcessAgentState | undefined, recentActivity: boolean): ProcessAgentState {
   return state ?? (recentActivity ? "working" : "finished");

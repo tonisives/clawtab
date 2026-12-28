@@ -17,6 +17,7 @@ fn activity(working: bool, at: u64) -> Vec<crate::ipc::AgentActivity> {
         last_input_at_ms: None,
         working,
         asking: false,
+        background: false,
         alert: None,
     }]
 }

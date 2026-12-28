@@ -34,6 +34,7 @@ fn activity(pane_id: &str, alert: Option<&str>) -> AgentActivity {
         last_input_at_ms: Some(1_700_000_060_999),
         working: false,
         asking: false,
+        background: false,
         alert: alert.map(str::to_string),
     }
 }
@@ -49,7 +50,7 @@ fn row(pane: &Pane) -> PaneRow<'static> {
     row
 }
 
-const EMPTY_ROW: &str = "%1|CT|10|CT|/tmp|CT|zsh|CT|120|CT|0|CT|main|CT|@1|CT|zsh|CT|0|CT|1|CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT|";
+const EMPTY_ROW: &str = "%1|CT|10|CT|/tmp|CT|zsh|CT|120|CT|0|CT|main|CT|@1|CT|zsh|CT|0|CT|1|CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT||CT|";
 
 fn updates(panes: &[Pane], markers: &[(&str, Marker)]) -> Vec<String> {
     let rows: Vec<_> = panes.iter().map(row).collect();
@@ -151,6 +152,31 @@ fn window_shows_the_newest_message_and_largest_session() {
     let commands = updates(&[shown], &[("%1", old)]);
     assert!(commands
         .contains(&"set-option -wq -t @1 @clawtab-agent-last-action-at 1700000000".to_string()));
+}
+
+#[test]
+fn background_work_marks_the_pane_and_its_window() {
+    let mut waiting = activity("%1", None);
+    waiting.background = true;
+    let marker = Marker::new(&waiting);
+    assert!(marker.background && !marker.working);
+    let idle = agent(Marker::default());
+    let commands = updates(
+        &[pane("%1", "@1"), pane("%2", "@1")],
+        &[("%1", marker), ("%2", idle)],
+    );
+    for expected in [
+        "set-option -pq -t %1 @clawtab-agent-pane-background 1",
+        "set-option -wq -t @1 @clawtab-agent-background 1",
+    ] {
+        assert!(
+            commands.iter().any(|command| command == expected),
+            "{commands:?}"
+        );
+    }
+    assert!(!commands
+        .iter()
+        .any(|command| command.contains("-t %2 @clawtab-agent-pane-background")));
 }
 
 #[test]

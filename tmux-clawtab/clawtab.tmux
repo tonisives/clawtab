@@ -150,7 +150,10 @@ old_pane_activity='#{?#{@clawtab-daemon-running},#{?#{==:#{@clawtab-agent-pane-p
 current_border="${current_border/"$old_pane_activity"/}"
 right_pane_activity='#{?#{@clawtab-daemon-running},#{?#{==:#{@clawtab-agent-pane-present},1},#[align=right] #{?#{==:#{@clawtab-agent-pane-alert},1},#[fg=colour208#,bold]!,#{?#{==:#{@clawtab-agent-asking},1},#[fg=yellow#,bold]!,#{?#{==:#{@clawtab-agent-pane-working},1},#[fg=cyan#,bold]*,#[fg=green#,bold]✓}}}#[default],},}'
 current_border="${current_border/"$right_pane_activity"/}"
-pane_activity='#{?#{@clawtab-daemon-running},#{?#{==:#{@clawtab-agent-pane-present},1}, #{?#{==:#{@clawtab-agent-pane-alert},1},#[fg=colour208#,bold]!,#{?#{==:#{@clawtab-agent-asking},1},#[fg=yellow#,bold]!,#{?#{==:#{@clawtab-agent-pane-working},1},#[fg=cyan#,bold]*,#[fg=green#,bold]✓}}}#[default],},}'
+previous_pane_activity='#{?#{@clawtab-daemon-running},#{?#{==:#{@clawtab-agent-pane-present},1}, #{?#{==:#{@clawtab-agent-pane-alert},1},#[fg=colour208#,bold]!,#{?#{==:#{@clawtab-agent-asking},1},#[fg=yellow#,bold]!,#{?#{==:#{@clawtab-agent-pane-working},1},#[fg=cyan#,bold]*,#[fg=green#,bold]✓}}}#[default],},}'
+# Background work shows a dotted circle, or & in a client without UTF-8.
+pane_activity='#{?#{@clawtab-daemon-running},#{?#{==:#{@clawtab-agent-pane-present},1}, #{?#{==:#{@clawtab-agent-pane-alert},1},#[fg=colour208#,bold]!,#{?#{==:#{@clawtab-agent-asking},1},#[fg=yellow#,bold]!,#{?#{==:#{@clawtab-agent-pane-working},1},#[fg=cyan#,bold]*,#{?#{==:#{@clawtab-agent-pane-background},1},#[fg=cyan#,bold]#{?client_utf8,◌,&},#[fg=green#,bold]✓}}}}#[default],},}'
+current_border="${current_border/"$previous_pane_activity"/"$pane_activity"}"
 # Keep title, activity age and state together in the centered information group.
 info_slot='#{E:@clawtab-pane-info}'
 center_slot="${info_slot}${pane_activity}"
@@ -187,8 +190,13 @@ fi
 # Keep the old spinner format only for upgrading already-running tmux servers.
 spinner_command=$(printf '%q' "$CURRENT_DIR/scripts/agent-spinner.sh")
 clawtab_question_part="#{?#{@clawtab-agent-question},#[fg=yellow#,bold]!#[default],}"
-clawtab_working_part="#{?#{@clawtab-agent-working},#{?#{@clawtab-agent-question}, ,}#[fg=cyan#,bold]*#[default],}"
-clawtab_check_part="#{?#{@clawtab-agent-present},#{?#{@clawtab-agent-question},,#{?#{@clawtab-agent-working},,#[fg=green#,bold]✓#[default]}},}"
+previous_clawtab_working_part="#{?#{@clawtab-agent-working},#{?#{@clawtab-agent-question}, ,}#[fg=cyan#,bold]*#[default],}"
+# Alternates on each timed status refresh. That redraws only the status line, so it
+# needs no process and no shorter status-interval. Borders have no such refresh.
+clawtab_working_icon='#{?#{&&:#{client_utf8},#{e|m:#{e|/:#{T:#{l:%s}},#{status-interval}},2}},✻,*}'
+clawtab_working_part="#{?#{@clawtab-agent-working},#{?#{@clawtab-agent-question}, ,}#[fg=cyan#,bold]${clawtab_working_icon}#[default],}"
+previous_clawtab_check_part="#{?#{@clawtab-agent-present},#{?#{@clawtab-agent-question},,#{?#{@clawtab-agent-working},,#[fg=green#,bold]✓#[default]}},}"
+clawtab_check_part="#{?#{@clawtab-agent-present},#{?#{@clawtab-agent-question},,#{?#{@clawtab-agent-working},,#{?#{==:#{@clawtab-agent-background},1},#[fg=cyan#,bold]#{?client_utf8,◌,&},#[fg=green#,bold]✓}#[default]}},}"
 clawtab_activity_prefix="#{?#{||:#{@clawtab-agent-question},#{||:#{@clawtab-agent-working},#{@clawtab-agent-present}}}, ,}"
 old_clawtab_activity_core="${clawtab_question_part}${clawtab_working_part}${clawtab_check_part}"
 old_clawtab_activity_part="${clawtab_activity_prefix}${old_clawtab_activity_core}"
@@ -225,6 +233,16 @@ append_activity_format() {
     # Upgrade the alert marker in place before checking for existing indicators.
     if [[ "$current_format" == *"$old_clawtab_alert_part"* ]]; then
         current_format="${current_format/"$old_clawtab_alert_part"/"$clawtab_alert_part"}"
+        tmux set-option -g "$option_name" "$current_format"
+    fi
+
+    # Older formats have a still working marker, and a check during background work.
+    if [[ "$current_format" == *"$previous_clawtab_working_part"* ]]; then
+        current_format="${current_format/"$previous_clawtab_working_part"/"$clawtab_working_part"}"
+        tmux set-option -g "$option_name" "$current_format"
+    fi
+    if [[ "$current_format" == *"$previous_clawtab_check_part"* ]]; then
+        current_format="${current_format/"$previous_clawtab_check_part"/"$clawtab_check_part"}"
         tmux set-option -g "$option_name" "$current_format"
     fi
 
@@ -329,13 +347,13 @@ append_action_format() {
         return
     fi
     if [[ "$current_format" == *"$visit_part"* ]]; then
-        current_format="${current_format/"$visit_part"/$action_part}"
+        current_format="${current_format/"$visit_part"/"$action_part"}"
     elif [[ "$current_format" == *"$clawtab_activity_part"* ]]; then
         replacement="#{?#{@clawtab-agent-last-action-at}, ${action_part},}${clawtab_activity_part}"
-        current_format="${current_format/"$clawtab_activity_part"/$replacement}"
+        current_format="${current_format/"$clawtab_activity_part"/"$replacement"}"
     elif [[ "$current_format" == *"$clawtab_activity_core"* ]]; then
         replacement="${action_part}${clawtab_activity_part}"
-        current_format="${current_format/"$clawtab_activity_core"/$replacement}"
+        current_format="${current_format/"$clawtab_activity_core"/"$replacement"}"
     fi
     tmux set-option -g "$option_name" "$current_format"
 }

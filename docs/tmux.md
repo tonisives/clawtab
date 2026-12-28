@@ -54,7 +54,8 @@ Floating panes need tmux 3.7 or newer. Older versions fall back to the popup.
 
 | Marker | Meaning |
 |--------|---------|
-| cyan `*` | Working |
+| cyan `*` | Working. In window tabs it alternates with `✻` on each status refresh |
+| cyan `◌` | Stopped, and resumes by itself when its background work finishes. Shown as `&` in terminals without UTF-8 |
 | yellow `!` | Waiting for your answer |
 | orange `!` | Alert (rate limit, quota, auth, connection, overload) |
 | green `✓` | Idle |

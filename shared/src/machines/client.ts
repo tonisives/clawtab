@@ -766,7 +766,7 @@ export let machineProcesses = (exclude?: string): DetectedProcess[] =>
       return scopedMessage(m.id, { processes: processes.map((process) => {
         let item = activity.get(process.pane_id);
         let alert = item?.alert ?? agentSetupAlert(process);
-        return { ...process, _agent_alert: alert, _agent_state: alert ? "alert" : item ? (item.asking ? "asking" : item.working ? "working" : "finished") : undefined };
+        return { ...process, _agent_alert: alert, _agent_state: alert ? "alert" : item ? (item.asking ? "asking" : item.working ? "working" : item.background ? "background" : "finished") : undefined };
       }) }).processes;
     })
 
