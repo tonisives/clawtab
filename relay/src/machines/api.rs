@@ -165,11 +165,28 @@ pub async fn push_token(
     claims: Claims,
     Json(req): Json<PushToken>,
 ) -> Result<Json<Value>, AppError> {
-    if req.push_token.len() > 512 || !matches!(req.platform.as_str(), "ios" | "android") {
+    if req.push_token.len() > 512
+        || !matches!(req.platform.as_str(), "ios" | "ios_voip" | "android")
+    {
         return Err(AppError::BadRequest("invalid push registration".into()));
     }
     sqlx::query("INSERT INTO push_tokens (user_id,push_token,platform) VALUES ($1,$2,$3) ON CONFLICT (push_token) DO UPDATE SET user_id=$1,platform=$3,updated_at=now()")
         .bind(claims.sub).bind(req.push_token).bind(req.platform).execute(&state.pool).await?;
+    Ok(Json(json!({"ok":true})))
+}
+
+/// Turning calls off on a phone removes its token.
+pub async fn remove_push_token(
+    State(state): State<AppState>,
+    claims: Claims,
+    Json(req): Json<PushToken>,
+) -> Result<Json<Value>, AppError> {
+    sqlx::query("DELETE FROM push_tokens WHERE user_id=$1 AND push_token=$2 AND platform=$3")
+        .bind(claims.sub)
+        .bind(req.push_token)
+        .bind(req.platform)
+        .execute(&state.pool)
+        .await?;
     Ok(Json(json!({"ok":true})))
 }
 

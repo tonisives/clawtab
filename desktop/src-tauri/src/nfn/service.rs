@@ -1195,8 +1195,10 @@ impl Service {
                     return Err("agent_message requires a running supported agent".into());
                 }
                 prepare_reminder(&mut request, now())?;
+                crate::calls::prepare(&mut request, &self.ctx);
                 let (record, created) = self.store.send(*request, None)?;
                 if created {
+                    crate::calls::start(&record, &self.ctx);
                     self.announce(&record);
                 }
                 serde_json::to_value(record).map_err(|e| e.to_string())?
@@ -1229,6 +1231,7 @@ impl Service {
                 if operation == "dismiss" {
                     self.store.supersede_previous(&record)?;
                 }
+                crate::calls::settled(&record, &self.ctx);
                 serde_json::to_value(record).map_err(|e| e.to_string())?
             }
             NfnCommand::Respond {
@@ -1729,6 +1732,7 @@ impl Service {
                 });
                 self.store.save(&mut record)?;
                 self.store.supersede_previous(&record)?;
+                crate::calls::settled(&record, &self.ctx);
             }
             Err(error) => {
                 record.status = "pending".into();

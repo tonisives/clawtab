@@ -375,6 +375,88 @@ fn parse_message(args: &[String]) -> Result<(NfnRequest, bool, Option<u64>), Str
     Ok((request, waits, timeout))
 }
 
+/// Rings the owner's phone with a question. Prints whether it rang, and the reply with --wait.
+pub async fn phone_call(args: &[String]) -> Result<Value, String> {
+    const USAGE: &str = "cwt call QUESTION [--about TEXT] [--wait] [--timeout SECONDS]";
+    if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
+        return Ok(json!({"usage":[USAGE],"notes":[
+            "Rings the owner's phone. QUESTION is shown while it rings, so keep it under 60 characters.",
+            "--about is said first when they answer: one or two plain sentences on what you did and why you need them.",
+            "The reply is typed into this pane, or returned with --wait. If they decline, the question stays in their messages.",
+            "Only pinned agents and agents with calls on can ring. Others leave a message."
+        ]}));
+    }
+    let request = parse_call(args)?;
+    let waits = args.iter().any(|arg| arg == "--wait");
+    let timeout = flag_value(args, "--timeout")?
+        .map(|value| value.parse().map_err(|_| "timeout must be seconds"))
+        .transpose()?;
+    let record = submit(request, false, None).await?;
+    let id = record["id"].as_str().ok_or("Missing message ID")?;
+    let mut result = ring_result(id, &record).await?;
+    if waits {
+        let answered = wait(id, timeout).await?;
+        result["status"] = answered["status"].clone();
+        result["reply"] = answered["response"]["text"].clone();
+        if answered["wait_timed_out"] == true {
+            result["wait_timed_out"] = json!(true);
+        }
+    }
+    Ok(result)
+}
+
+fn parse_call(args: &[String]) -> Result<NfnRequest, String> {
+    let mut words = Vec::new();
+    let mut about = "";
+    let mut waits = false;
+    let mut values = args.iter();
+    while let Some(value) = values.next() {
+        match value.as_str() {
+            "--wait" => waits = true,
+            "--about" => about = values.next().ok_or("Pass text after --about")?,
+            "--timeout" => {
+                values.next().ok_or("Pass seconds after --timeout")?;
+            }
+            flag if flag.starts_with("--") => return Err(format!("Unknown argument: {flag}")),
+            word => words.push(word),
+        }
+    }
+    let question = words.join(" ");
+    if question.trim().is_empty() || question.len() > 300 || about.len() > 1200 {
+        return Err("Pass a question up to 300 bytes, and --about up to 1200".into());
+    }
+    Ok(NfnRequest {
+        kind: "question".into(),
+        title: question,
+        body: about.into(),
+        channels: vec!["desktop".into(), "mobile".into()],
+        data: json!({"text_input":true,"call":{"about":about}}),
+        response_destination: if waits { "result" } else { "agent_message" }.into(),
+        ..Default::default()
+    })
+}
+
+/// The relay reports within a few seconds whether a phone rang.
+async fn ring_result(id: &str, record: &Value) -> Result<Value, String> {
+    let call = &record["request"]["data"]["call"];
+    if call["ring"] != true {
+        return Ok(json!({"id":id,"rang":false,"reason":call["reason"]}));
+    }
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let record = self::call(NfnCommand::Get { id: id.into() }).await?;
+        let delivery = &record["deliveries"]["mobile"];
+        match delivery["status"].as_str() {
+            Some("sent") if delivery["error"].is_null() => return Ok(json!({"id":id,"rang":true})),
+            Some("sent" | "failed") => {
+                return Ok(json!({"id":id,"rang":false,"reason":delivery["error"]}))
+            }
+            _ => {}
+        }
+    }
+    Ok(json!({"id":id,"rang":false,"reason":"The relay did not confirm the call"}))
+}
+
 async fn submit(
     mut request: NfnRequest,
     waits: bool,
@@ -678,6 +760,26 @@ async fn wait(id: &str, timeout: Option<u64>) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_call_is_a_question_with_the_line_to_say_first() {
+        use super::*;
+        let parse =
+            |args: &[&str]| parse_call(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let call = parse(&["Merge", "it?", "--about", "Tests pass."]).unwrap();
+        assert!(
+            call.validate().is_err(),
+            "a reply to the agent needs its pane"
+        );
+        assert_eq!(call.title, "Merge it?");
+        assert_eq!(call.data["call"]["about"], "Tests pass.");
+        assert_eq!(call.response_destination, "agent_message");
+        let waiting = parse(&["Merge?", "--wait", "--timeout", "60"]).unwrap();
+        assert_eq!(waiting.response_destination, "result");
+        assert!(waiting.validate().is_ok());
+        assert!(parse(&["--wait"]).is_err());
+        assert!(parse(&["Merge?", "--now"]).is_err());
+    }
+
     #[test]
     fn parses_reminder_times_and_rejects_ambiguous_or_invalid_schedules() {
         use super::*;

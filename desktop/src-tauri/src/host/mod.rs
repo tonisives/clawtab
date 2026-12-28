@@ -104,6 +104,7 @@ pub fn info() -> Value {
         "transfer_v1",
         "journal_query_v1",
         "messages_v1",
+        "calls_v1",
     ];
     if security::enabled() {
         capabilities.push("signed_commands_v1");

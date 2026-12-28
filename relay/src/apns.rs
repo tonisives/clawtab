@@ -167,6 +167,7 @@ impl ApnsClient {
         token: &str,
         machine: &str,
         record: &serde_json::Value,
+        quiet: bool,
     ) -> Result<(), String> {
         let request = &record["request"];
         let actions: Vec<_> = request["actions"].as_array().into_iter().flatten()
@@ -181,7 +182,7 @@ impl ApnsClient {
                 Some("permission" | "agent-approval" | "social-review") => "approval",
                 _ => "question",
             });
-        let custom = serde_json::json!({"event":"message","message_id":record["id"],"machine_id":machine,"kind":kind,"actions":actions,"options":options});
+        let custom = serde_json::json!({"event":"message","message_id":record["id"],"machine_id":machine,"kind":kind,"actions":actions,"options":options,"quiet":quiet});
         let title = push_text(request["title"].as_str().unwrap_or("ClawTab"), 100);
         let body = push_text(request["body"].as_str().unwrap_or(""), 300);
         self.send_status_notification(token, &title, &body, &custom)
@@ -203,8 +204,13 @@ impl ApnsClient {
         let build_payload = || {
             let builder = DefaultNotificationBuilder::new()
                 .set_title(&title)
-                .set_body(&body)
-                .set_sound("default");
+                .set_body(&body);
+            // The phone already rings for a call. This one is there to read and reply to.
+            let builder = if custom_json["quiet"] == true {
+                builder
+            } else {
+                builder.set_sound("default")
+            };
 
             let builder = if custom_json["event"] == "message"
                 && matches!(custom_json["kind"].as_str(), Some("question" | "approval"))
@@ -233,18 +239,52 @@ impl ApnsClient {
             payload.add_custom_data("clawtab", custom_json).ok();
             payload
         };
+        self.send_either(build_payload).await
+    }
 
-        // Try production first
-        match classify_send_result(self.production.send(build_payload()).await) {
+    /// Rings a phone. Only for tokens from PushKit, which iOS keeps apart from the ones for notifications.
+    pub async fn send_call(
+        &self,
+        voip_token: &str,
+        machine: &str,
+        record: &serde_json::Value,
+    ) -> Result<(), String> {
+        let topic = format!("{}.voip", self.topic);
+        let custom = call_payload(machine, record);
+        // A ring that arrives late is worse than none, so APNs drops it after half a minute.
+        let until = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |now| now.as_secs() + 30);
+        self.send_either(|| {
+            let mut payload = DefaultNotificationBuilder::new().build(
+                voip_token,
+                NotificationOptions {
+                    apns_expiration: Some(until),
+                    apns_priority: Some(Priority::High),
+                    apns_topic: Some(&topic),
+                    apns_push_type: Some(PushType::Voip),
+                    ..Default::default()
+                },
+            );
+            payload.add_custom_data("clawtab", &custom).ok();
+            payload
+        })
+        .await
+    }
+
+    /// Development builds have sandbox tokens, so a token production refuses is tried there.
+    async fn send_either<'a>(
+        &self,
+        payload: impl Fn() -> a2::request::payload::Payload<'a>,
+    ) -> Result<(), String> {
+        match classify_send_result(self.production.send(payload()).await) {
             SendResult::Ok => return Ok(()),
             SendResult::BadToken => {
                 tracing::debug!("production rejected token, trying sandbox");
             }
             SendResult::Fatal(e) => return Err(e),
         }
-
-        // Retry on sandbox
-        match classify_send_result(self.sandbox.send(build_payload()).await) {
+        match classify_send_result(self.sandbox.send(payload()).await) {
             SendResult::Ok => {
                 tracing::debug!("push delivered via sandbox");
                 Ok(())
@@ -334,6 +374,22 @@ impl ApnsClient {
     }
 }
 
+/// What the phone shows while it rings and says when it is answered. APNs allows 5 KiB for calls.
+fn call_payload(machine: &str, record: &serde_json::Value) -> serde_json::Value {
+    let request = &record["request"];
+    let call = &request["data"]["call"];
+    let text = |value: &serde_json::Value, limit| push_text(value.as_str().unwrap_or(""), limit);
+    serde_json::json!({
+        "event": "call",
+        "message_id": record["id"],
+        "machine_id": machine,
+        "pane_id": request["source"]["pane_id"],
+        "title": text(&request["title"], 100),
+        "agent": text(&call["agent"], 60),
+        "line": text(&call["line"], 700),
+    })
+}
+
 fn push_text(text: &str, limit: usize) -> String {
     clawtab_protocol::notification_text(text)
         .chars()
@@ -343,7 +399,7 @@ fn push_text(text: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{message_collapse_id, push_text};
+    use super::{call_payload, message_collapse_id, push_text};
     use serde_json::json;
 
     #[test]
@@ -351,6 +407,20 @@ mod tests {
         let prefix = "[2m[0m[38;2;99;168;248m[39m".repeat(30);
         assert_eq!(push_text(&format!("{prefix}Ready to review"), 5), "Ready");
         assert_eq!(push_text("\x1b[31mภาษาไทย\x1b[0m", 4), "ภาษา");
+    }
+
+    #[test]
+    fn a_call_fits_the_push_limit_in_any_script() {
+        let long = "ภาษาไทย ".repeat(400);
+        let record = json!({"id":uuid::Uuid::new_v4(),"request":{"title":long,"source":{"pane_id":"%12"},
+            "data":{"call":{"agent":long,"line":long}}}});
+        let payload = call_payload(&uuid::Uuid::new_v4().to_string(), &record);
+        assert!(
+            payload.to_string().len() < 4096,
+            "{}",
+            payload.to_string().len()
+        );
+        assert_eq!(payload["pane_id"], "%12");
     }
 
     #[test]

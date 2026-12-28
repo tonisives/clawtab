@@ -19,6 +19,7 @@ import { useNotificationStore } from "../src/store/notifications";
 import { loadMachineCache } from "../src/lib/jobCache";
 import { loadPendingAnswers } from "../src/lib/pendingAnswers";
 import { handleColdStartAnswer, useNotifications } from "../src/hooks/useNotifications";
+import { useCallScreen } from "../src/hooks/useCallScreen";
 import { useAgentReturnPath } from "../src/hooks/useAgentReturnPath";
 import { loadAgentFolders, resetAgentFolders } from "../src/store/agentFolders";
 import { colors } from "../src/theme/colors";
@@ -138,6 +139,7 @@ function WebSocketProvider({ children, userId }: { children: React.ReactNode; us
   useWebSocket();
   useNotifications(userId);
   useAgentReturnPath(userId);
+  useCallScreen();
   return <>{children}</>;
 }
 
@@ -222,6 +224,9 @@ function AppLayout() {
           <Stack.Screen name="machine-page" options={({ route }) => ({ title: (route.params as { title?: string } | undefined)?.title ?? "Machine", headerShown: true, headerTintColor: colors.text, headerStyle: { backgroundColor: colors.bg }, headerBackButtonDisplayMode: "minimal", animation: "slide_from_right" })} />
           <Stack.Screen name="job/[name]" options={{ animation: "slide_from_right" }} />
           <Stack.Screen name="process/[pane_id]" options={{ animation: "slide_from_right" }} />
+          <Stack.Protected guard={isAuthenticated}>
+            <Stack.Screen name="call" options={{ headerShown: false, presentation: "fullScreenModal", gestureEnabled: false, animation: "fade" }} />
+          </Stack.Protected>
           <Stack.Protected guard={isAuthenticated || demo}>
             <Stack.Screen
               name="notifications"

@@ -67,6 +67,7 @@ Closing the terminal keeps its agent running by default. Add `--close-with-termi
 | `message scheduled [--offset N]` | List reminders awaiting delivery |
 | `message list [--pending] [--offset N] [--query TEXT]` | List messages and their responses; search terms match message content and source fields |
 | `message reply <id> [text] [--action <id>]` | Answer a question or choose an action |
+| `call <question> [--about TEXT] [--wait]` | [Ring your phone](messages.md#take-a-call-from-an-agent) from a pinned agent |
 | `message get\|wait\|cancel\|read\|dismiss <id>` | Inspect a message or change its state |
 | `message focus <id>` | Show a message's card and give the macOS desktop message bar keyboard focus |
 | `message show\|settings\|templates` | Open the queue or manage delivery and card layouts |
@@ -85,6 +86,7 @@ Messages appear on desktop and also reach mobile while the Mac is idle, locked, 
 | `agent rename <pane_id> <title>` | Set the pane name shown on every connected surface |
 | `agent pin [pane_id]` | Pin the pane across tmux, desktop, web, and mobile; defaults to `$TMUX_PANE` |
 | `agent unpin [pane_id]` | Remove the shared pane pin; defaults to `$TMUX_PANE` |
+| `agent calls [on\|off] [pane_id]` | Show or change whether an agent may [ring your phone](messages.md#take-a-call-from-an-agent) |
 | `agent actions [pane_id] [--json]` | List the agent actions available for a pane |
 | `agent action run <id> [pane_id] [key=value ...]` | Start an action by its full action ID |
 | `agent action status <run_id>` | Show an action run |

@@ -107,6 +107,20 @@ Web Remote and iOS share the message queue and replies. By default, a still-pend
 
 Immediate mobile delivery is available with `--channel mobile`; Telegram delivery uses `--channel telegram`. These channels use your configured Remote account and Telegram chats. Web Remote is deployed separately, and native mobile changes require their corresponding app update.
 
+## Take a call from an agent
+
+An agent that needs you can ring your iPhone (iOS 17 or later). Turn it on under **Settings > Calls** in the app. It downloads about 550 MB of speech models once, because speech to text and the voice run on the phone.
+
+Pinned agents and jobs may call. Use `cwt agent calls on` or `cwt agent calls off` in an agent's pane to allow or refuse one agent. A call from any other agent arrives as a message. An agent calls with its question and a sentence or two about its work:
+
+```sh
+cwt call "Can I merge the relay fix?" --about "The relay fix is done and its tests pass. Merging restarts the relay."
+```
+
+The question is on the screen while it rings. **Decline** to leave it in your messages and reply in writing; that agent then cannot ring again for 10 minutes. When you answer, the agent says why it called, and the app opens on its live terminal. Ask about the work, or talk over the agent to stop it. What you decide is typed into the agent's pane, or returned to the command with `--wait`.
+
+Claude Code on the agent's machine answers during the call, with the agent's recent conversation and terminal text. It cannot run anything. Set `calls.model` in `settings.yaml` to use another Claude model.
+
 ## Add your own questions from a script
 
 ```sh

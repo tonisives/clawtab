@@ -74,6 +74,7 @@ _cwt_complete() {
     'plugin:Run catalog agent plugins'
     'secrets:Manage secrets'
     'message:Messages and human input'
+    'call:Ring the owner from a pinned agent'
     'pane:Pane controls'
     'session:Manage durable CLI sessions'
     'daemon:Daemon management'
@@ -89,6 +90,9 @@ _cwt_complete() {
       ;;
     args)
       case $words[1] in
+        call)
+          compadd -- --about --wait --timeout
+          ;;
         message|nfn)
           if (( CURRENT == 2 )); then
             local -a sub
@@ -228,6 +232,7 @@ _cwt_complete() {
               'rename:Rename an agent pane'
               'pin:Pin an agent across ClawTab'
               'unpin:Unpin an agent across ClawTab'
+              'calls:Show or change whether an agent may call'
               'task-title:Update a conversation task label'
               'ai-rename:Generate a concise pane title'
               'hooks:Manage agent event hooks'
@@ -256,6 +261,11 @@ _cwt_complete() {
           elif (( CURRENT == 4 )) && [[ $words[2] == info && $words[3] == --fast ]]; then
             _cwt_panes
           elif (( CURRENT == 3 )) && [[ $words[2] == rename || $words[2] == ai-rename || $words[2] == pin || $words[2] == unpin ]]; then
+            _cwt_panes
+          elif (( CURRENT == 3 )) && [[ $words[2] == calls ]]; then
+            compadd on off
+            _cwt_panes
+          elif (( CURRENT == 4 )) && [[ $words[2] == calls ]]; then
             _cwt_panes
           elif (( CURRENT == 3 )) && [[ $words[2] == task-title ]]; then
             compadd codex claude

@@ -48,9 +48,12 @@ pub async fn handle_incoming(
             incoming["message_id"].as_str(),
             incoming["status"].as_str(),
         ) {
-            service
-                .mobile_receipt(id, status, incoming["error"].as_str().map(str::to_owned))
-                .await;
+            let mut error = incoming["error"].as_str().map(str::to_owned);
+            // Relays without calls deliver the message and say nothing about a ring.
+            if incoming["rang"] != true && crate::calls::not_ringing(id) {
+                error.get_or_insert_with(|| "No phone is set up for calls".into());
+            }
+            service.mobile_receipt(id, status, error).await;
         }
         return None;
     }

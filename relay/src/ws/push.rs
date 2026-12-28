@@ -6,12 +6,48 @@ use clawtab_protocol::{ClaudeQuestion, DesktopMessage};
 use crate::AppState;
 
 const CONTENT_DEDUP_TTL_SECONDS: u64 = 300;
+/// A message delivered later than this was held up somewhere, and its call is no longer waiting.
+const RING_WITHIN_MS: i64 = 45_000;
+
+fn rings(record: &serde_json::Value, now: i64) -> bool {
+    record["request"]["data"]["call"]["ring"] == true
+        && record["created_at"]
+            .as_i64()
+            .is_some_and(|at| (now - at).abs() <= RING_WITHIN_MS)
+}
+
+/// Rings the owner's phones when the message is a call. Returns whether one was reached.
+pub(super) async fn ring_phones(
+    state: &AppState,
+    user: Uuid,
+    machine: Uuid,
+    record: &serde_json::Value,
+) -> bool {
+    let (Some(apns), Some(id)) = (&state.apns, record["id"].as_str()) else {
+        return false;
+    };
+    if !rings(record, Utc::now().timestamp_millis())
+        || !claim_push_slot(state, &format!("call_ring:{machine}:{id}")).await
+    {
+        return false;
+    }
+    let mut invalid = Vec::new();
+    let mut rang = false;
+    for (token_id, token) in fetch_push_tokens(state, user, "ios_voip").await {
+        let result = apns.send_call(&token, &machine.to_string(), record).await;
+        rang |= result.is_ok();
+        classify_push_result(result, token_id, user, "call", &mut invalid);
+    }
+    delete_invalid_tokens(state, &invalid).await;
+    rang
+}
 
 pub(super) async fn handle_message_push(
     state: &AppState,
     user: Uuid,
     machine: Uuid,
     record: &serde_json::Value,
+    quiet: bool,
 ) -> Result<(), String> {
     let id = record["id"]
         .as_str()
@@ -49,7 +85,7 @@ pub(super) async fn handle_message_push(
             continue;
         }
         match apns
-            .send_message_notification(&token, &machine.to_string(), record)
+            .send_message_notification(&token, &machine.to_string(), record, quiet)
             .await
         {
             Ok(()) => {
@@ -247,8 +283,13 @@ async fn pick_unpushed<'a>(
 }
 
 async fn fetch_ios_push_tokens(state: &AppState, user_id: Uuid) -> Vec<(Uuid, String)> {
-    sqlx::query_as("SELECT id, push_token FROM push_tokens WHERE user_id = $1 AND platform = 'ios'")
+    fetch_push_tokens(state, user_id, "ios").await
+}
+
+async fn fetch_push_tokens(state: &AppState, user_id: Uuid, platform: &str) -> Vec<(Uuid, String)> {
+    sqlx::query_as("SELECT id, push_token FROM push_tokens WHERE user_id = $1 AND platform = $2")
         .bind(user_id)
+        .bind(platform)
         .fetch_all(&state.pool)
         .await
         .unwrap_or_default()
@@ -456,5 +497,23 @@ async fn notify_trigger_result(state: &AppState, id: Uuid) {
         .await
     {
         tracing::warn!(%id, "pg_notify trigger_result failed: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rings;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_fresh_call_rings() {
+        let record = |ring, at| json!({"created_at":at,"request":{"data":{"call":{"ring":ring}}}});
+        assert!(rings(&record(true, 1_000), 40_000));
+        assert!(!rings(&record(true, 1_000), 90_000));
+        assert!(!rings(&record(false, 1_000), 2_000));
+        assert!(!rings(
+            &json!({"created_at":1_000,"request":{"data":{}}}),
+            2_000
+        ));
     }
 }
