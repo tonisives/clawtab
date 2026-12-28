@@ -12,9 +12,21 @@ fn connection() -> (RelayHandle, mpsc::Receiver<String>) {
             tx,
             cancel,
             shutdown,
+            last_activity: Default::default(),
         },
         rx,
     )
+}
+
+fn activity(working: bool, at: u64) -> Vec<crate::ipc::AgentActivity> {
+    vec![crate::ipc::AgentActivity {
+        pane_id: "%58".to_string(),
+        last_action_at_ms: Some(at),
+        last_input_at_ms: None,
+        working,
+        asking: false,
+        alert: None,
+    }]
 }
 
 fn send_frame(handle: &RelayHandle) {
@@ -58,4 +70,19 @@ fn explicit_disconnect_stops_both_the_socket_and_reconnect_loop() {
     handle.disconnect();
     assert!(handle.cancel.is_cancelled());
     assert!(handle.shutdown.is_cancelled());
+}
+
+#[test]
+fn activity_is_sent_once_until_it_changes_or_the_connection_is_new() {
+    let (handle, mut rx) = connection();
+    handle.send_activity(&activity(true, 1));
+    assert!(rx.try_recv().is_ok());
+    handle.send_activity(&activity(true, 2));
+    assert!(rx.try_recv().is_err());
+    handle.send_activity(&activity(false, 3));
+    assert!(rx.try_recv().is_ok());
+
+    let (reconnected, mut rx) = connection();
+    reconnected.send_activity(&activity(false, 3));
+    assert!(rx.try_recv().is_ok());
 }

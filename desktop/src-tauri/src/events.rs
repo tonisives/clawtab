@@ -160,22 +160,12 @@ impl EventSink for IpcBroadcastEventSink {
 
     fn emit_agent_activity_changed(&self, activity: Vec<ipc::AgentActivity>) {
         crate::tmux::status::update_activity(&activity);
-        self.spawn_broadcast(IpcEvent::AgentActivityChanged(activity.clone()));
-        let Some(relay) = self.relay.as_ref() else {
-            return;
-        };
-        let activity = activity
-            .into_iter()
-            .map(|item| clawtab_protocol::AgentActivity {
-                pane_id: item.pane_id,
-                working: item.working,
-                asking: item.asking,
-                alert: item.alert.clone(),
-            })
-            .collect();
-        if let Some(handle) = relay.lock().as_ref() {
-            handle.send_message(&clawtab_protocol::DesktopMessage::AgentActivity { activity });
+        if let Some(relay) = self.relay.as_ref() {
+            if let Some(handle) = relay.lock().as_ref() {
+                handle.send_activity(&activity);
+            }
         }
+        self.spawn_broadcast(IpcEvent::AgentActivityChanged(activity));
     }
 
     fn emit_relay_status_changed(&self, status: ipc::IpcRelayStatus) {

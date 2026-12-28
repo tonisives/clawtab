@@ -399,12 +399,10 @@ fn main() {
             let settings = Arc::clone(&settings);
             tokio::spawn(async move {
                 let mut last_snapshot_json = String::new();
-                let mut last_activity_json = String::new();
                 let mut last_pins_json = String::new();
                 loop {
                     if relay.lock().is_none() {
                         last_snapshot_json.clear();
-                        last_activity_json.clear();
                         last_pins_json.clear();
                         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                         continue;
@@ -428,25 +426,9 @@ fn main() {
                             );
                         }
                     }
-                    let activity: Vec<clawtab_protocol::AgentActivity> = agent_activity
-                        .lock()
-                        .iter()
-                        .map(|item| clawtab_protocol::AgentActivity {
-                            pane_id: item.pane_id.clone(),
-                            working: item.working,
-                            asking: item.asking,
-                            alert: item.alert.clone(),
-                        })
-                        .collect();
-                    let activity_json = serde_json::to_string(&activity).unwrap_or_default();
-                    if activity_json != last_activity_json {
-                        last_activity_json = activity_json;
-                        let guard = relay.lock();
-                        if let Some(handle) = guard.as_ref() {
-                            handle.send_message(&clawtab_protocol::DesktopMessage::AgentActivity {
-                                activity,
-                            });
-                        }
+                    let activity = agent_activity.lock().clone();
+                    if let Some(handle) = relay.lock().as_ref() {
+                        handle.send_activity(&activity);
                     }
                     let pinned_items = clawtab_lib::shared_state::get_pinned_items(&settings);
                     let pins_json = serde_json::to_string(&pinned_items).unwrap_or_default();
