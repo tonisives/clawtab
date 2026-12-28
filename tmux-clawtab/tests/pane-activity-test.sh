@@ -22,6 +22,9 @@ tmux set-option -p -t "$second" @clawtab-agent-pane-working 1
 render() { tmux display-message -p -t "$1" '#{E:pane-border-format}' | sed -E 's/#\[[^]]*\]//g'; }
 [[ "$(render "$first")" == 'Title ✓' ]]
 [[ "$(render "$second")" == 'Title *' ]]
+tmux set-option -p -t "$first" @clawtab-agent-pane-background 1
+# Without an attached client there is no UTF-8 support to detect.
+[[ "$(render "$first")" == 'Title &' ]]
 tmux set-option -p -t "$first" @clawtab-agent-asking 1
 [[ "$(render "$first")" == 'Title !' ]]
 [[ "$(render "$second")" == 'Title *' ]]

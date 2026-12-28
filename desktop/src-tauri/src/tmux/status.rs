@@ -31,7 +31,7 @@ const MAX_COMMAND_ARGS: usize = 900;
 const WAITS_PER_CLIENT: usize = 100;
 const SEPARATOR: &str = "|CT|";
 
-const PANE_FIELDS: [&str; 34] = [
+const PANE_FIELDS: [&str; 36] = [
     "pane_id",
     "pane_pid",
     "pane_current_path",
@@ -60,28 +60,32 @@ const PANE_FIELDS: [&str; 34] = [
     "@clawtab-agent-pane-alert",
     "@clawtab-agent-pane-size-mb",
     "@clawtab-agent-pane-last-action-at",
+    "@clawtab-agent-pane-background",
     "@clawtab-agent-present",
     "@clawtab-agent-working",
     "@clawtab-agent-question",
     "@clawtab-agent-alert",
     "@clawtab-agent-size-mb",
     "@clawtab-agent-last-action-at",
+    "@clawtab-agent-background",
 ];
-const PANE_MARKER: [&str; 6] = [
+const PANE_MARKER: [&str; 7] = [
     "@clawtab-agent-pane-present",
     "@clawtab-agent-pane-working",
     "@clawtab-agent-asking",
     "@clawtab-agent-pane-alert",
     "@clawtab-agent-pane-size-mb",
     "@clawtab-agent-pane-last-action-at",
+    "@clawtab-agent-pane-background",
 ];
-const WINDOW_MARKER: [&str; 6] = [
+const WINDOW_MARKER: [&str; 7] = [
     "@clawtab-agent-present",
     "@clawtab-agent-working",
     "@clawtab-agent-question",
     "@clawtab-agent-alert",
     "@clawtab-agent-size-mb",
     "@clawtab-agent-last-action-at",
+    "@clawtab-agent-background",
 ];
 
 static WAKE: Notify = Notify::const_new();
@@ -101,6 +105,8 @@ struct Marker {
     size_mb: u64,
     /// Unix seconds of the last user message, or 0.
     input_at: u64,
+    /// Stopped until its background work finishes.
+    background: bool,
 }
 
 impl Marker {
@@ -113,10 +119,11 @@ impl Marker {
             alert: !alert.is_empty(),
             size_mb: session_size_mb(alert),
             input_at: activity.last_input_at_ms.unwrap_or(0) / 1000,
+            background: activity.background,
         }
     }
 
-    fn parse(values: [&str; 6]) -> Self {
+    fn parse(values: [&str; 7]) -> Self {
         let number = |value: &str| value.parse().unwrap_or(0);
         Self {
             present: values[0] == "1",
@@ -125,10 +132,11 @@ impl Marker {
             alert: values[3] == "1",
             size_mb: number(values[4]),
             input_at: number(values[5]),
+            background: values[6] == "1",
         }
     }
 
-    fn values(self) -> [u64; 6] {
+    fn values(self) -> [u64; 7] {
         [
             u64::from(self.present),
             u64::from(self.working),
@@ -136,6 +144,7 @@ impl Marker {
             u64::from(self.alert),
             self.size_mb,
             self.input_at,
+            u64::from(self.background),
         ]
     }
 
@@ -146,9 +155,10 @@ impl Marker {
         self.alert |= other.alert;
         self.size_mb = self.size_mb.max(other.size_mb);
         self.input_at = self.input_at.max(other.input_at);
+        self.background |= other.background;
     }
 
-    fn commands(self, current: Self, names: [&str; 6], scope: &str, target: &str) -> Commands {
+    fn commands(self, current: Self, names: [&str; 7], scope: &str, target: &str) -> Commands {
         let changed = names
             .iter()
             .zip(self.values().into_iter().zip(current.values()))
@@ -340,8 +350,8 @@ impl<'a> PaneRow<'a> {
             border_info: f[19],
             border_has_info: f[20],
             daemon_running: f[21] == "1",
-            marker: Marker::parse([f[22], f[23], f[24], f[25], f[26], f[27]]),
-            window_marker: Marker::parse([f[28], f[29], f[30], f[31], f[32], f[33]]),
+            marker: Marker::parse([f[22], f[23], f[24], f[25], f[26], f[27], f[28]]),
+            window_marker: Marker::parse([f[29], f[30], f[31], f[32], f[33], f[34], f[35]]),
         })
     }
 

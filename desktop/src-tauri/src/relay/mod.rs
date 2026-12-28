@@ -57,6 +57,7 @@ impl RelayHandle {
                 pane_id: item.pane_id.clone(),
                 working: item.working,
                 asking: item.asking,
+                background: item.background,
                 alert: item.alert.clone(),
             })
             .collect();

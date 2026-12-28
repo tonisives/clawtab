@@ -19,16 +19,13 @@ if (isWeb && typeof document !== "undefined") {
   }
 }
 
-export function StatusBadge({ status, colorOverride }: { status: JobStatus; colorOverride?: string }) {
-  const color = colorOverride ?? statusColor(status);
-  const label = statusLabel(status);
-  const running = status.state === "running";
-
+/** Fades in and out while active, without React renders: CSS on web, the native driver elsewhere. */
+export function usePulse(active: boolean): any {
   const pulse = useRef(isWeb ? null : new Animated.Value(1)).current as Animated.Value | null;
 
   useEffect(() => {
     if (isWeb || !pulse) return;
-    if (running) {
+    if (active) {
       pulse.setValue(1);
       const anim = Animated.loop(
         Animated.sequence([
@@ -40,7 +37,17 @@ export function StatusBadge({ status, colorOverride }: { status: JobStatus; colo
       return () => anim.stop();
     }
     pulse.setValue(1);
-  }, [running, pulse]);
+  }, [active, pulse]);
+
+  if (isWeb) return active ? { animation: "statusBadgePulse 1.5s ease-in-out infinite" } : undefined;
+  return active ? { opacity: pulse } : undefined;
+}
+
+export function StatusBadge({ status, colorOverride }: { status: JobStatus; colorOverride?: string }) {
+  const color = colorOverride ?? statusColor(status);
+  const label = statusLabel(status);
+  const running = status.state === "running";
+  const pulse = usePulse(running);
 
   const dot = isWeb ? (
     <View
@@ -51,12 +58,12 @@ export function StatusBadge({ status, colorOverride }: { status: JobStatus; colo
           height: 8,
           borderRadius: 4,
           backgroundColor: color,
-          animation: running ? "statusBadgePulse 1.5s ease-in-out infinite" : undefined,
+          ...pulse,
         },
       } as any)}
     />
   ) : (
-    <Animated.View style={[styles.dot, { backgroundColor: color, opacity: running ? pulse! : 1 }]} />
+    <Animated.View style={[styles.dot, { backgroundColor: color }, pulse]} />
   );
 
   return (

@@ -57,6 +57,22 @@ assert_age 1123200 13d '#e88b8b'
 tmux set-option -wu @clawtab-agent-last-action-at
 [[ "$(tmux display-message -p '#{E:window-status-format}')" == '0:first #[fg=green,bold]✓#[default]' ]]
 
+# Background work replaces the check, but not a running or asking marker.
+tmux set-option -w @clawtab-agent-background 1
+[[ "$(tmux display-message -p '#{E:window-status-format}')" == '0:first #[fg=cyan,bold]&#[default]' ]]
+tmux set-option -w @clawtab-agent-working 1
+[[ "$(tmux display-message -p '#{E:window-status-format}')" == '0:first #[fg=cyan,bold]*#[default]' ]]
+tmux set-option -wu @clawtab-agent-working
+tmux set-option -wu @clawtab-agent-background
+
+# Reloading over the previous markers upgrades them in place.
+upgraded=$(tmux show-option -gqv window-status-format)
+previous="${upgraded/"$clawtab_check_part"/"$previous_clawtab_check_part"}"
+tmux set-option -g window-status-format "${previous/"$clawtab_working_part"/"$previous_clawtab_working_part"}"
+[[ "$(tmux show-option -gqv window-status-format)" != "$upgraded" ]]
+source "$TEST_DIR/formats.sh"
+[[ "$(tmux show-option -gqv window-status-format)" == "$upgraded" ]]
+
 # Reloading an installed focus-age format replaces it rather than appending.
 tmux set-option -g window-status-format "#I:#W ${visit_part}${clawtab_activity_part}"
 source "$TEST_DIR/formats.sh"

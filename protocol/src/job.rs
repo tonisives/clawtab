@@ -267,6 +267,8 @@ mod tests {
         let old = r#"{"pane_id":"%1","working":false,"asking":false}"#;
         let mut activity: AgentActivity = serde_json::from_str(old).unwrap();
         assert_eq!(activity.alert, None);
+        assert!(!activity.background);
+        assert_eq!(serde_json::to_string(&activity).unwrap(), old);
         assert_eq!(serde_json::to_value(&activity).unwrap().get("alert"), None);
         activity.alert = Some("Selected model is at capacity.".into());
         let encoded = serde_json::to_string(&activity).unwrap();
@@ -353,6 +355,9 @@ pub struct AgentActivity {
     pub pane_id: String,
     pub working: bool,
     pub asking: bool,
+    /// Stopped, and resumes by itself when its background work finishes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alert: Option<String>,
 }

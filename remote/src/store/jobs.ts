@@ -14,6 +14,7 @@ const agentStateFor = (activity: AgentActivity): ProcessAgentState => {
   if (activity.alert) return "alert";
   if (activity.asking) return "asking";
   if (activity.working) return "working";
+  if (activity.background) return "background";
   return "finished";
 };
 
@@ -152,6 +153,7 @@ export const useJobsStore = create<JobsState>((set) => ({
       const changed = !previous
         || previous.working !== item.working
         || previous.asking !== item.asking
+        || !previous.background !== !item.background
         || previous.alert !== item.alert;
       const process = processesByPaneId.get(item.pane_id);
       const initialActivity = item.working || item.asking || item.alert
@@ -226,6 +228,7 @@ export const useJobsStore = create<JobsState>((set) => ({
               ...currentActivity,
               working: true,
               asking: false,
+              background: false,
               alert: undefined,
               last_activity: now,
             },

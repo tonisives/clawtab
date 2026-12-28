@@ -183,8 +183,11 @@ impl HookEventV1 {
         }
     }
 
+    /// Claude has stopped but resumes by itself. Its idle notification follows a
+    /// minute after the stop and does not change that.
     fn waiting_on_background(&self) -> bool {
-        self.event == "stop"
+        self.state == HookAgentState::Idle
+            && matches!(self.event.as_str(), "stop" | "notification")
             && self
                 .background
                 .iter()
@@ -873,6 +876,7 @@ fn activity_from_hook_state(
         last_input_at_ms: None,
         working: state.state == HookAgentState::Working && state.attention.is_none(),
         asking: !auto_yes && (state.state == HookAgentState::Waiting || state.attention.is_some()),
+        background: state.waiting_on_background,
         alert: None,
     }
 }
@@ -2048,9 +2052,12 @@ mod tests {
 
         send("user_prompt_submit", json!({"prompt": "ship it"}));
         assert!(send("stop", tasks(&["a", "server"])));
-        send("notification", json!({"notification_type": "idle_prompt"}));
+        assert!(send(
+            "notification",
+            json!({"notification_type": "idle_prompt"})
+        ));
         // One build reported back; the other work is still running.
-        send("user_prompt_submit", report.clone());
+        assert!(!send("user_prompt_submit", report.clone()));
         assert!(send("stop", tasks(&["server"])));
         // The answer to a new prompt does not wait for the older server.
         send("user_prompt_submit", json!({"prompt": "fix the title"}));
@@ -2102,6 +2109,13 @@ mod tests {
         };
         let activity = activity_from_hook_state("%9", ProcessProvider::Claude, &state, false, None);
         assert_eq!(activity.last_action_at_ms, Some(state.updated_at_ms));
+        assert!(!activity.background);
+        let state = HookPaneState {
+            waiting_on_background: true,
+            ..state
+        };
+        let activity = activity_from_hook_state("%9", ProcessProvider::Claude, &state, false, None);
+        assert!(activity.background && !activity.working);
     }
 
     #[test]

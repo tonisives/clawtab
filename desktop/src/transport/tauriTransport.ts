@@ -75,7 +75,7 @@ function createLocalTauriTransport(): Transport {
       const byPane = new Map(activity.map((item) => [item.pane_id, item]));
       return processes.map((process) => {
         const item = byPane.get(process.pane_id);
-        return { ...process, _agent_alert: item?.alert, _agent_state: item ? (item.alert ? "alert" : item.asking ? "asking" : item.working ? "working" : "finished") as ProcessAgentState : undefined };
+        return { ...process, _agent_alert: item?.alert, _agent_state: item ? (item.alert ? "alert" : item.asking ? "asking" : item.working ? "working" : item.background ? "background" : "finished") as ProcessAgentState : undefined };
       });
     },
 
