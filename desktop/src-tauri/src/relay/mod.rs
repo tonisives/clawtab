@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use clawtab_protocol::{DesktopMessage, JobStatus as RemoteJobStatus, RemoteJob};
+use clawtab_protocol::{AgentActivity, DesktopMessage, JobStatus as RemoteJobStatus, RemoteJob};
 
 use crate::config::jobs::{Job, JobStatus, JobsConfig};
 use crate::pty::SharedPtyManager;
@@ -27,6 +27,9 @@ pub struct RelayHandle {
     tx: mpsc::Sender<String>,
     cancel: tokio_util::sync::CancellationToken,
     shutdown: tokio_util::sync::CancellationToken,
+    /// Agent activity last sent on this connection. A new connection starts
+    /// empty, so the relay gets the current state again after a reconnect.
+    last_activity: Mutex<Option<Vec<AgentActivity>>>,
 }
 
 impl RelayHandle {
@@ -43,6 +46,26 @@ impl RelayHandle {
                 self.cancel.cancel();
             }
         }
+    }
+
+    /// Send agent activity unless this connection already has the same state.
+    /// Local activity also carries timestamps, which remote clients do not get.
+    pub fn send_activity(&self, activity: &[crate::ipc::AgentActivity]) {
+        let activity: Vec<AgentActivity> = activity
+            .iter()
+            .map(|item| AgentActivity {
+                pane_id: item.pane_id.clone(),
+                working: item.working,
+                asking: item.asking,
+                alert: item.alert.clone(),
+            })
+            .collect();
+        let mut last = self.last_activity.lock();
+        if last.as_ref() == Some(&activity) {
+            return;
+        }
+        *last = Some(activity.clone());
+        self.send_message(&DesktopMessage::AgentActivity { activity });
     }
 
     /// Disconnect from the relay server.
@@ -432,6 +455,7 @@ async fn attempt_session(
                 tx: tx.clone(),
                 cancel: cancel.clone(),
                 shutdown: shutdown.clone(),
+                last_activity: Mutex::new(None),
             };
 
             push_full_state(&handle, jobs_config, job_status);
