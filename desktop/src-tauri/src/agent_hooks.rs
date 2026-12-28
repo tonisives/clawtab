@@ -92,6 +92,13 @@ impl HookEventV1 {
         if session_id.is_empty() || session_id.len() > 256 {
             return None;
         }
+        // Claude also reports a session start after compacting, usually mid-turn.
+        // Compacting does not start or end a turn, so the state stays as it was.
+        if event == "session_start"
+            && payload.get("source").and_then(Value::as_str) == Some("compact")
+        {
+            return None;
+        }
         // Claude submits a prompt to itself when background work reports back.
         let event = if event == "user_prompt_submit" && is_background_report(payload) {
             "background_resume"
@@ -1777,6 +1784,23 @@ mod tests {
         assert_eq!(event.attention, Some(HookAttention::Permission));
         let serialized = serde_json::to_string(&event).expect("json");
         assert!(!serialized.contains("secret command"));
+    }
+
+    #[test]
+    fn compacting_does_not_end_a_working_turn() {
+        let start = |source: &str| {
+            HookEventV1::from_provider_payload(
+                ProcessProvider::Claude,
+                "session_start",
+                &json!({"session_id": "session", "source": source}),
+                Some("%3".to_string()),
+                Some(42),
+            )
+        };
+        assert!(start("compact").is_none());
+        for source in ["startup", "resume", "clear"] {
+            assert_eq!(start(source).expect(source).state, HookAgentState::Idle);
+        }
     }
 
     #[test]
