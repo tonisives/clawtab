@@ -781,8 +781,6 @@ pub async fn question_detection_loop(
     let mut question_cache: HashMap<String, CachedQuestion> = HashMap::new();
     let mut activity_tracker = ActivityTracker::default();
     let mut completion_tracker = completions::Tracker::default();
-    let mut last_sent_ids: HashSet<String> = HashSet::new();
-    let mut ticks_since_send: u32 = 0;
     let mut auto_answered_ids: HashMap<String, u32> = HashMap::new();
     let mut local_notifications_initialized = false;
     let mut question_signature = String::new();
@@ -937,14 +935,7 @@ pub async fn question_detection_loop(
             } else {
                 Vec::new()
             };
-        send_relay_questions(
-            visible_questions,
-            apns_questions,
-            &auto_yes_panes,
-            &relay,
-            &mut last_sent_ids,
-            &mut ticks_since_send,
-        );
+        send_relay_questions(visible_questions, apns_questions, &auto_yes_panes, &relay);
 
         let sleep_ms = pick_sleep_ms(&auto_yes_panes, &question_cache, &processes, &hook_runtime);
         tokio::select! {
@@ -1533,8 +1524,6 @@ fn send_relay_questions(
     apns_questions: Vec<ClaudeQuestion>,
     auto_yes_panes: &Arc<Mutex<HashSet<String>>>,
     relay: &Arc<Mutex<Option<RelayHandle>>>,
-    last_sent_ids: &mut HashSet<String>,
-    ticks_since_send: &mut u32,
 ) {
     let relay_questions: Vec<ClaudeQuestion> = {
         let yes_panes = auto_yes_panes.lock();
@@ -1550,25 +1539,8 @@ fn send_relay_questions(
             .filter(|q| !auto_yes_applies(q, &yes_panes))
             .collect()
     };
-    let current_ids: HashSet<String> = relay_questions
-        .iter()
-        .map(|q| q.question_id.clone())
-        .collect();
-    *ticks_since_send += 1;
-    let changed = current_ids != *last_sent_ids;
-    let periodic_resend = !relay_questions.is_empty() && *ticks_since_send >= 2;
-    if !changed && !periodic_resend {
-        return;
-    }
-    *last_sent_ids = current_ids;
-    *ticks_since_send = 0;
-    let msg = clawtab_protocol::DesktopMessage::ClaudeQuestions {
-        questions: relay_questions,
-        apns_questions: Some(apns_questions),
-    };
-    let guard = relay.lock();
-    if let Some(handle) = guard.as_ref() {
-        handle.send_message(&msg);
+    if let Some(handle) = relay.lock().as_ref() {
+        handle.send_questions(relay_questions, apns_questions);
     }
 }
 

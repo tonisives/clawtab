@@ -118,7 +118,7 @@ where
     Ok(Some(Option::<T>::deserialize(deserializer)?))
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuestionOption {
     pub number: String,
     pub label: String,
@@ -128,7 +128,7 @@ pub struct QuestionOption {
     pub col: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClaudeQuestion {
     pub pane_id: String,
     pub cwd: String,

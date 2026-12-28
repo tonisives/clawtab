@@ -129,3 +129,68 @@ fn only_changed_agents_are_sent_once_the_relay_accepts_them() {
     assert_eq!(full["hash"], third);
     assert_eq!(full["processes"].as_array().unwrap().len(), 2);
 }
+
+fn question(id: &str, text: &str) -> clawtab_protocol::ClaudeQuestion {
+    serde_json::from_value(serde_json::json!({
+        "pane_id": "%1", "cwd": "/", "tmux_session": "s", "window_name": "w",
+        "question_id": id, "context_lines": text, "options": [{"number": "1", "label": "Yes"}],
+    }))
+    .unwrap()
+}
+
+fn wait(handle: &RelayHandle, time: std::time::Duration) {
+    if let Some((_, at)) = handle.last_questions.lock().as_mut() {
+        *at -= time;
+    }
+}
+
+#[test]
+fn open_questions_are_sent_once_until_they_change() {
+    let (handle, mut rx) = connection();
+    // A new connection clears questions the relay kept from the last one.
+    handle.send_questions(vec![], vec![]);
+    assert_eq!(next(&mut rx)["questions"], serde_json::json!([]));
+
+    handle.send_questions(vec![question("a", "blocks in 9:59")], vec![]);
+    assert_eq!(next(&mut rx)["questions"][0]["question_id"], "a");
+    wait(&handle, super::QUESTION_TEXT_INTERVAL);
+    handle.send_questions(vec![question("a", "blocks in 9:59")], vec![]);
+    assert!(next(&mut rx).is_null());
+
+    handle.send_questions(vec![question("b", "blocks in 9:59")], vec![]);
+    assert_eq!(next(&mut rx)["questions"][0]["question_id"], "b");
+    handle.send_questions(vec![], vec![]);
+    assert_eq!(next(&mut rx)["questions"], serde_json::json!([]));
+}
+
+#[test]
+fn a_question_countdown_is_sent_at_intervals() {
+    let (handle, mut rx) = connection();
+    handle.send_questions(vec![question("a", "blocks in 9:59")], vec![]);
+    next(&mut rx);
+    handle.send_questions(vec![question("a", "blocks in 9:57")], vec![]);
+    assert!(next(&mut rx).is_null());
+    wait(&handle, super::QUESTION_TEXT_INTERVAL);
+    handle.send_questions(vec![question("a", "blocks in 9:29")], vec![]);
+    assert_eq!(
+        next(&mut rx)["questions"][0]["context_lines"],
+        "blocks in 9:29"
+    );
+}
+
+#[test]
+fn questions_are_sent_again_after_an_answer_and_for_waiting_pushes() {
+    let (handle, mut rx) = connection();
+    let open = || vec![question("a", "text")];
+    handle.send_questions(open(), vec![]);
+    next(&mut rx);
+    handle.question_answered();
+    handle.send_questions(open(), vec![]);
+    assert_eq!(next(&mut rx)["type"], "claude_questions");
+
+    handle.send_questions(open(), open());
+    assert!(next(&mut rx).is_null());
+    wait(&handle, super::QUESTION_PUSH_INTERVAL);
+    handle.send_questions(open(), open());
+    assert_eq!(next(&mut rx)["apns_questions"][0]["question_id"], "a");
+}
