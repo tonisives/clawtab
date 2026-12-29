@@ -65,5 +65,21 @@
     panel.querySelector('a').click();
     assert(fixture.nativeEvents.slice(beforeNative).some(event => event.native === 'external_link' && event.text === 'https://example.com/report'), 'native mobile deliverables use the external link bridge');
   }
+  if (document.querySelector('.open-menu')) document.querySelector('.open-menu .close').click();
+  record.request.body = '[Report](https://example.com/report)';
+  record.request.data = { files: [{ name: 'preview.html', path: '/tmp/preview.html', size: 181248 }, { name: `${'long-'.repeat(30)}notes.md`, path: '/tmp/notes.md', size: 3 * 1024 * 1024 }] };
+  window.nfn.receive(snapshot());
+  const showMenu = () => mobile ? window.nfn.receive({ type: 'mobile_action', action: 'open' }) : document.querySelector('.open-session').click();
+  showMenu();
+  const files = [...document.querySelectorAll('.open-menu .menu-file')];
+  assert(files.length === 2 && files[0].textContent === 'preview.html177 KB' && files[1].textContent.endsWith('3.0 MB'), 'Open lists the files in the reply with their sizes');
+  assert(document.querySelector('.open-menu a')?.textContent === 'Report', 'web links stay next to files');
+  assert(files[1].scrollWidth <= files[1].clientWidth + 1, 'long file names stay inside the menu');
+  const sent = mobile ? fixture.nativeEvents : fixture.calls, sentBefore = sent.length;
+  files[0].click();
+  assert(sent.slice(sentBefore).some(event => (mobile ? event.native : event.op) === 'open_file' && event.id === record.id && event.index === 0), 'a file opens through the platform');
+  assert(!document.querySelector('.open-menu'), 'opening a file closes the menu');
+  await new Promise(resolve => setTimeout(resolve, 100));
+  showMenu();
   return { passed: checks.length, checks };
 })()

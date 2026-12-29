@@ -295,7 +295,10 @@ impl Service {
             if !seen.insert(key.clone()) {
                 continue;
             }
-            let request = request_for_question(question, key.clone());
+            let mut request = request_for_question(question, key.clone());
+            // The files are usually in the text above the question.
+            let reply = crate::agent_session::latest_agent_message(&request.source);
+            super::files::attach(&mut request, reply.as_deref());
             match self.store.send(request, Some(key.clone())) {
                 Ok(_) => changed = true,
                 Err(error) => {
@@ -453,6 +456,7 @@ impl Service {
         source.group = source.group.or_else(|| expected.group.clone());
         let mut request = request_for_completion(source);
         if let Some(message) = crate::agent_session::latest_agent_message(&request.source) {
+            super::files::attach(&mut request, Some(&message));
             request.data["latest_agent_message"] = Value::String(message);
         }
         match self.store.send(request, None) {
@@ -735,6 +739,23 @@ impl Service {
                 let template = templates::save(&yaml)?;
                 self.changed();
                 return Ok(json!({"template": template}));
+            }
+            NfnCommand::OpenFile { id, index } => {
+                let file = super::files::get(&self.store.get(&id)?.request.data, index)?;
+                let opener = if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                };
+                let opened = tokio::process::Command::new(opener)
+                    .arg(&file.path)
+                    .status()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                if !opened.success() {
+                    return Err(format!("{} could not be opened", file.name));
+                }
+                return Ok(json!({"opened": true}));
             }
             NfnCommand::Context { id } => return self.context(&id).await,
             NfnCommand::PaneContext { pane_id } => {
@@ -1196,6 +1217,7 @@ impl Service {
                 }
                 prepare_reminder(&mut request, now())?;
                 crate::calls::prepare(&mut request, &self.ctx);
+                super::files::attach(&mut request, None);
                 let (record, created) = self.store.send(*request, None)?;
                 if created {
                     crate::calls::start(&record, &self.ctx);

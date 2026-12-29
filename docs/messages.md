@@ -56,6 +56,14 @@ bare HTTP and HTTPS URLs work too. Duplicate destinations appear once. Links
 stay with that completion when the agent starts another turn. The same Open
 menu is available on desktop, web, iOS, and Android.
 
+**Open** also lists local files the agent mentioned: HTML, Markdown, PDF, text,
+CSV, and images. The file must exist when the message is created. Relative
+paths start at the agent's folder. On the computer that runs the agent, a file
+opens in its default app. On web, iOS, and Android, it is fetched from that
+computer when you select it, so the computer has to be online. Nothing is
+stored on the relay. HTML files bring along images, styles, and scripts from
+their own folder, up to 20 MB. Files can be up to 128 MB.
+
 Use the previous and next arrows to browse cards. Each card keeps its reply draft, and new requests queue behind the card you are reading. Messages from the same conversation share a card with the latest actions. A failed answer returns with its draft and error intact.
 
 The list icon opens **Pending** and **History**. Dismissing a message moves it out of Pending without answering the agent. Collapsing the bar leaves the message pending. **Ignore agent** hides that session's messages and stops its notifications; restore it from **Ignored agents**.

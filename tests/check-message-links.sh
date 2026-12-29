@@ -5,7 +5,7 @@ if [[ "${BUILD_SERVICE_WORKER:-}" != 1 && "${CI:-}" != true ]]; then
   exit 2
 fi
 cd "$(dirname "$0")/.."
-node --test tests/message-links.test.cjs
+node --test tests/message-links.test.cjs tests/message-file.test.cjs tests/shell-links.test.cjs
 cargo test --manifest-path desktop/src-tauri/Cargo.toml --no-default-features --lib agent_session::latest_message::tests -j4
 out=dist/message-links-checks
 mkdir -p "$out"

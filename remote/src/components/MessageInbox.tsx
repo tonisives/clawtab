@@ -11,6 +11,7 @@ import { isMessageTodoCommand, messageTodoMachine, messageTodosController } from
 import { surfaceId, surfaceRecord } from "../lib/messagePresentation";
 import { notificationJobRoute, notificationProcessRoute } from "../lib/notificationRoutes";
 import type { NotificationDetailTarget } from "./notificationTypes";
+import { MessageFileViewer, type OpenedFile } from "./MessageFileViewer";
 import { MessageSurface } from "./MessageSurface";
 import type { SurfaceMessage } from "./messageSurfaceTypes";
 import { nextId } from "../lib/wsRuntime";
@@ -39,6 +40,7 @@ function LiveMessageInbox({ selection, popup = false, active = true, arrival, on
   const { machines, selected } = useMachines();
   const [templates, setTemplates] = useState<Record<string, unknown>>({});
   const [todos, setTodos] = useState<Record<string, any>>({ items: [] });
+  const [file, setFile] = useState<OpenedFile | null>(null);
   const latest = useRef({ records, machines, onSelectDetail, onNavigateAway });
   latest.current = { records, machines, onSelectDetail, onNavigateAway };
   const openDetail = useCallback((target: NotificationDetailTarget) => {
@@ -131,6 +133,11 @@ function LiveMessageInbox({ selection, popup = false, active = true, arrival, on
     if (command.op === "context") cacheMessageShell(value);
     return value;
   }, [controller, todoCommand]);
+  const receiveNative = useCallback((message: SurfaceMessage) => {
+    if (message.native === "open_file" && message.id && typeof message.index === "number") {
+      setFile({ id: message.id, index: message.index, name: message.text || "File" });
+    } else onNative?.(message);
+  }, [onNative]);
   const snapshot = useMemo(() => ({
     type: "snapshot", remote: true, native_chrome: Platform.OS !== "web" && !popup, visible: active, preview: false, arrival: popup && active ? arrival : undefined,
     records: records.map(surfaceRecord), pending_count: records.filter(messagePending).length,
@@ -148,6 +155,7 @@ function LiveMessageInbox({ selection, popup = false, active = true, arrival, on
     {!selectionReady && <Text accessibilityLiveRegion="polite" style={{ color: "#98989d", padding: 12, fontSize: 13 }}>
       Waiting for this message's machine to connect...
     </Text>}
-    <MessageSurface snapshot={snapshot} active={active} selection={selectionReady ? selection : null} popup={popup} onCommand={command} onNative={onNative} />
+    <MessageSurface snapshot={snapshot} active={active} selection={selectionReady ? selection : null} popup={popup} onCommand={command} onNative={receiveNative} />
+    {file && <MessageFileViewer file={file} command={command} onClose={() => setFile(null)} />}
   </View>;
 }

@@ -27,6 +27,7 @@
   });
   const records = { "mac-a": [record("mac-a", "Caption from Mac A")],
     "mac-b": [record("mac-b", "Your agents, wherever you are. Review the ClawTab launch post and its media.")] };
+  if (window.messageAppFiles?.length) records["mac-b"][0].request.data.files = window.messageAppFiles;
   const fixture = window.messageAppFixture = { calls: [], sockets: [], records, media: [] };
   class FixtureSocket {
     static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3;
@@ -71,7 +72,9 @@
         ] }] };
         else if (command.op === "todos") result = { items: [] };
         else if (command.op === "context") result = { source: item.request.source, log: "Draft and attachments ready for review", models: [], plugins: [] };
-        else if (command.op === "media") {
+        else if (command.op === "file") {
+          result = await fetch(`/__message_fixture/file/${command.index}?offset=${command.offset}&length=${command.length}`).then(response => response.json());
+        } else if (command.op === "media") {
           result = await fetch(`/__message_fixture/media/${command.index}?offset=${command.offset}&length=${command.length}`).then(response => response.json());
           fixture.media.push({ machine, index: command.index, offset: result.offset,
             bytes: atob(result.data).length, size: result.size, eof: result.eof });

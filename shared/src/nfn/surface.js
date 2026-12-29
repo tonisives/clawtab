@@ -574,6 +574,31 @@
     }
     return kept;
   }
+  // Programs often print an address without marking it as a link.
+  function linkedText(part, rows, row) {
+    const pieces = []; let last = 0;
+    for (const match of part.matchAll(/https?:\/\/[^\s<>"'`│┃|]+/g)) {
+      let shown = match[0].replace(/[.,;:!?*]+$/, "");
+      for (const [open, close] of [["(", ")"], ["[", "]"]]) {
+        while (shown.endsWith(close) && shown.split(close).length > shown.split(open).length) shown = shown.slice(0, -1);
+      }
+      let href = shown;
+      // An address that fills its row continues on the next one.
+      const width = Math.max(...rows.map(text => text.length));
+      if (match[0] === shown && rows[row].endsWith(shown) && rows[row].length >= width - 1) {
+        href += rows[row + 1]?.match(/^\s*([^\s<>"'`│┃|]+)/)?.[1] || "";
+      }
+      try { new URL(href); } catch { continue; }
+      if (match.index > last) pieces.push(el("span", "", part.slice(last, match.index)));
+      pieces.push(externalLink(shown, href));
+      last = match.index + shown.length;
+    }
+    if (!pieces.length) return el("span", "", part);
+    if (last < part.length) pieces.push(el("span", "", part.slice(last)));
+    const node = el("span");
+    for (const piece of pieces) node.append(piece);
+    return node;
+  }
   function renderAnsi(parent, raw) {
     // Match the palette in shared/util/ansi.ts, using text nodes for terminal output.
     const palette = ["#4a4a4a", "#ff6b6b", "#69db7c", "#ffd43b", "#74c0fc", "#da77f2", "#66d9e8", "#dee2e6", "#868e96", "#ff8787", "#8ce99a", "#ffe066", "#a5d8ff", "#e599f7", "#99e9f2", "#f8f9fa"];
@@ -606,7 +631,7 @@
         if (!part || !visibleRows[row]) continue;
         // Table rows keep their columns and scroll sideways when they do not fit.
         if (!table && terminalTable(visibleRows[row])) { table = el("span", "terminal-table"); fragment.append(table); }
-        const node = hyperlink ? externalLink(part, hyperlink) : el("span", "", part);
+        const node = hyperlink ? externalLink(part, hyperlink) : linkedText(part, visibleRows, row);
         if (terminalRule(part) && terminalRule(visibleRows[row])) {
           // Keep a divider on one row, with room for its label.
           const rest = visibleRows[row].length - part.trimEnd().length;
@@ -1353,13 +1378,15 @@
       { label: "Agent", kind: "agent" }
     ] : [];
     const discovered = window.nfnMessageLinks(data.latest_agent_message || request.body);
-    const combined = [...options, ...discovered];
+    const files = item || !Array.isArray(data.files) ? [] : data.files.map((file, index) => ({ label: file?.name, kind: "file", index, size: file?.size }));
+    const combined = [...files, ...options, ...discovered];
     const source = item?.source || record.request.source;
-    if (discovered.length && !combined.some(option => option?.kind === "agent")
+    if ((files.length || discovered.length) && !combined.some(option => option?.kind === "agent")
       && (source?.pane_id || source?.session_id || source?.agent)) combined.push({ label: "Agent", kind: "agent" });
     const seen = new Set();
     return combined.filter(option => {
       if (!option || typeof option.label !== "string") return false;
+      if (option.kind === "file") return files.includes(option);
       if (option.kind === "agent") {
         if (seen.has("agent") || !(source?.pane_id || source?.session_id || source?.agent)) return false;
         seen.add("agent"); return true;
@@ -1370,6 +1397,15 @@
         seen.add(url.href); return true;
       } catch { return false; }
     });
+  }
+  function openFile(record, file) {
+    menu = null; render();
+    if (snapshot.remote) native({ native: "open_file", id: record.id, index: file.index, text: file.label });
+    else call({ op: "open_file", id: record.id, index: file.index }).catch(error => showError(error, record.id));
+  }
+  function fileSize(bytes) {
+    if (!Number.isFinite(bytes)) return "";
+    return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   }
   function showOpenMenu(record, item = null) {
     openContext = { record, item, options: openOptions(record, item) };
@@ -2370,7 +2406,9 @@
         const action = option.kind === "agent" ? button(option.label, () => {
           const context = openContext; menu = null; render();
           focusSession(context.record.id, { op: "focus", id: context.record.id, ...(context.item ? { card_id: context.item.id } : {}) });
-        }, "utility menu-link") : externalLink(option.label, option.url, "menu-link");
+        }, "utility menu-link") : option.kind === "file" ? button("", () => openFile(openContext.record, option), "utility menu-link menu-file")
+          : externalLink(option.label, option.url, "menu-link");
+        if (option.kind === "file") action.append(el("span", "menu-file-name", option.label), el("span", "meta", fileSize(option.size)));
         if (option.kind === "agent" && !snapshot.remote && !preview) action.setAttribute("aria-keyshortcuts", "O");
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none");
@@ -2379,9 +2417,10 @@
         const path = document.createElementNS(svg.namespaceURI, "path");
         path.setAttribute("d", option.kind === "agent"
           ? "M12 3v3m-7 4H3v6h2m14-6h2v6h-2M5 6h14v14H5ZM9 11h.01M15 11h.01M9 16h6"
+          : option.kind === "file" ? "M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6"
           : "M10 13a5 5 0 0 0 7 .2l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7-.2l-3 3a5 5 0 0 0 7 7l2-2");
         svg.append(path); action.prepend(svg);
-        if (option.kind !== "agent") action.addEventListener("click", () => { menu = null; render(); startContext(); });
+        if (option.kind !== "agent" && option.kind !== "file") action.addEventListener("click", () => { menu = null; render(); startContext(); });
         panel.append(action);
       }
     } else if (menu === "sessions") {

@@ -709,6 +709,11 @@ pub enum NfnCommand {
         #[serde(default)]
         decisions: Option<Vec<SocialDecision>>,
     },
+    /// Opens a file from the message's list on this computer.
+    OpenFile {
+        id: String,
+        index: usize,
+    },
     Focus {
         id: String,
         #[serde(default)]
