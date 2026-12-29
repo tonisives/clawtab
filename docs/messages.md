@@ -109,7 +109,11 @@ Immediate mobile delivery is available with `--channel mobile`; Telegram deliver
 
 ## Take a call from an agent
 
-An agent that needs you can ring your iPhone (iOS 17 or later). Turn it on under **Settings > Calls** in the app. It downloads about 550 MB of speech models once, because speech to text and the voice run on the phone.
+An agent that needs you can ring your iPhone (iOS 17 or later). Turn it on under **Settings > Calls** in the app. Speech to text and the voice run on the phone, so your voice never leaves it; only the text of what you say is sent. The app downloads three open models once, about 550 MB in total, from Hugging Face:
+
+- [Cohere Transcribe 2.0 Nano](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) turns your speech into text (455 MB).
+- [Kokoro 82M](https://huggingface.co/FluidInference/kokoro-82m-coreml) is the agent's voice (95 MB).
+- [Silero VAD](https://huggingface.co/FluidInference/silero-vad-coreml) hears when you start and stop talking (1 MB).
 
 Pinned agents and jobs may call. Use `cwt agent calls on` or `cwt agent calls off` in an agent's pane to allow or refuse one agent. A call from any other agent arrives as a message. An agent calls with its question and a sentence or two about its work:
 
