@@ -174,9 +174,10 @@ final class CallTalk {
 
     // MARK: Hearing
 
-    /// A chunk is 256 ms. A finished sentence ends after two quiet ones, and one that sounds unfinished after four.
+    /// A chunk is 256 ms. A finished sentence ends after two quiet ones. One that sounds unfinished gets two seconds,
+    /// because the owner is thinking.
     private static let pause = 2
-    private static let longPause = 4
+    private static let longPause = 8
     private static let longest = 60 * 4
 
     private func listen(to chunks: AsyncStream<[Float]>) async {
@@ -189,6 +190,7 @@ final class CallTalk {
         for await chunk in chunks {
             guard !Task.isCancelled, !stopped else { return }
             guard !muted, let heard = await CallSpeech.shared.voice(in: chunk, state) else {
+                if !spoken.isEmpty { player.play() }
                 (before, spoken, loud, quiet, draft) = ([], [], 0, 0, nil)
                 continue
             }
@@ -203,8 +205,8 @@ final class CallTalk {
                 spoken = before
                 before = []
                 quiet = 0
-                // Only pauses, so a cough does not lose the rest of the sentence.
-                if speaking { player.pause() }
+                // Only pauses, so a cough does not lose the rest of the sentence. A reply that comes in now waits too.
+                player.pause()
                 continue
             }
             spoken.append(chunk)
