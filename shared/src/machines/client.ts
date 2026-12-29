@@ -113,22 +113,47 @@ let sameSnapshot = (previous: MachineMessage | undefined, next: MachineMessage) 
   !!previous && (previous.hash && next.hash ? previous.hash === next.hash : snapshotContent(previous) === snapshotContent(next))
 // Hosts send new agents, the changed fields of known ones (null when a field is gone),
 // and the hash of the list the update starts from.
-// Returns null when this app holds another list.
-let applyProcessChanges = (current: MachineMessage | undefined, changes: MachineMessage): MachineMessage | null => {
-  if (!current?.hash) return null
-  if (current.hash === changes.hash) return current
-  if (current.hash !== changes.base) return null
+let changedProcesses = (current: MachineMessage, changes: MachineMessage) => {
   let known = new Map<string, MachineMessage>(current.processes.map((process: MachineMessage) => [process.pane_id, process]))
   for (let fields of changes.processes)
     known.set(fields.pane_id, Object.fromEntries(Object.entries({ ...known.get(fields.pane_id), ...fields }).filter(([, value]) => value !== null)))
-  let processes = changes.pane_ids.map((pane: string) => known.get(pane))
-  return processes.every(Boolean) ? { ...current, processes, hash: changes.hash } : null
+  return changes.pane_ids.map((pane: string) => known.get(pane))
 }
-let processRefreshes = new Map<string, number>()
-let refreshProcesses = (machine: string) => {
-  if (Date.now() - (processRefreshes.get(machine) ?? 0) < 3000) return
-  processRefreshes.set(machine, Date.now())
-  socket?.send(JSON.stringify({ type: "refresh_processes", machine_id: machine }))
+// Messages arrive whole.
+let changedMessages = (current: MachineMessage, changes: MachineMessage) => {
+  let known = new Map<string, MachineMessage>([...current.records, ...changes.records].map((record) => [record.id, record]))
+  return changes.ids.map((id: string) => known.get(id))
+}
+let listUpdates: Record<string, { list: string; field: string; refresh: string; apply: typeof changedProcesses }> = {
+  detected_processes_changed: { list: "detected_processes", field: "processes", refresh: "refresh_processes", apply: changedProcesses },
+  messages_updated: { list: "messages_changed", field: "records", refresh: "refresh_messages", apply: changedMessages },
+}
+// Returns null when this app holds another list.
+let applyChanges = (current: MachineMessage | undefined, changes: MachineMessage): MachineMessage | null => {
+  if (!current?.hash) return null
+  if (current.hash === changes.hash) return current
+  if (current.hash !== changes.base) return null
+  let { field, apply } = listUpdates[changes.type]
+  let items = apply(current, changes)
+  return items.every(Boolean) ? { ...current, [field]: items, hash: changes.hash } : null
+}
+// One request in 3 seconds. Ask again afterwards if more updates did not match,
+// because the next message can be minutes away.
+let listRefreshes = new Map<string, { again: boolean }>()
+let refreshList = (machine: string, type: string) => {
+  let key = `${machine}:${type}`
+  let sent = listRefreshes.get(key)
+  if (sent) {
+    sent.again = true
+    return
+  }
+  let refresh = { again: false }
+  listRefreshes.set(key, refresh)
+  socket?.send(JSON.stringify({ type, machine_id: machine }))
+  setTimeout(() => {
+    listRefreshes.delete(key)
+    if (refresh.again && socket?.readyState === WebSocket.OPEN) refreshList(machine, type)
+  }, 3000)
 }
 export let subscribeMachines = (listener: () => void) => {
   listeners.add(listener)
@@ -435,7 +460,7 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
     try {
       let url = await getUrl()
       if (stopped || current !== attempt) return
-      let ws = new WebSocket(url.replace(/\/(?:v2\/)?ws\?/, "/v2/ws?") + "&managed_sessions=1&process_updates=1")
+      let ws = new WebSocket(url.replace(/\/(?:v2\/)?ws\?/, "/v2/ws?") + "&managed_sessions=1&process_updates=1&message_updates=1")
       socket = ws
       lastReceived = Date.now()
       let watchdog = setTimeout(() => {
@@ -541,10 +566,11 @@ export let connectMachines = (getUrl: () => Promise<string>, preferencesApi?: Pr
         }
         if (data.type !== "machine_event") return
         let message = data.message as MachineMessage
-        if (message.type === "detected_processes_changed") {
-          let full = applyProcessChanges(state.snapshots[data.machine_id]?.detected_processes, message)
+        let listUpdate = listUpdates[message.type]
+        if (listUpdate) {
+          let full = applyChanges(state.snapshots[data.machine_id]?.[listUpdate.list], message)
           if (!full) {
-            refreshProcesses(data.machine_id)
+            refreshList(data.machine_id, listUpdate.refresh)
             return
           }
           message = full

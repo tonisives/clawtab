@@ -6,14 +6,15 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::{DesktopMessage, DetectedProcess};
 
 /// Receivers only compare hashes, they never compute them.
-pub fn process_list_hash(processes: &[DetectedProcess]) -> String {
+pub fn list_hash<T: Serialize>(items: &[T]) -> String {
     let mut hasher = DefaultHasher::new();
-    serde_json::to_string(processes)
+    serde_json::to_string(items)
         .unwrap_or_default()
         .hash(&mut hasher);
     format!("{:016x}", hasher.finish())
@@ -119,16 +120,16 @@ mod tests {
         serde_json::to_value(DesktopMessage::DetectedProcesses {
             id: "process_changes".into(),
             processes: processes.to_vec(),
-            hash: Some(process_list_hash(processes)),
+            hash: Some(list_hash(processes)),
         })
         .unwrap()
     }
 
     fn update(previous: &[DetectedProcess], current: &[DetectedProcess]) -> Value {
         serde_json::to_value(process_changes(
-            &process_list_hash(previous),
+            &list_hash(previous),
             previous,
-            &process_list_hash(current),
+            &list_hash(current),
             current,
         ))
         .unwrap()

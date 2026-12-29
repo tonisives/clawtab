@@ -79,7 +79,7 @@ impl Service {
                 (bytes < 1024 * 1024).then_some(value)
             })
             .collect();
-        handle.send_message(&clawtab_protocol::DesktopMessage::MessagesChanged { records });
+        handle.send_messages(records);
     }
 
     #[allow(clippy::too_many_lines)]

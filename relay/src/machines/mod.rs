@@ -3,8 +3,8 @@ pub mod journal;
 pub mod rentals;
 mod router;
 mod socket;
-pub use router::{expand_processes, host_event};
 pub use router::MachineHub;
+pub use router::{expand_changes, host_event};
 pub use socket::connect;
 
 use crate::{error::AppError, AppState};

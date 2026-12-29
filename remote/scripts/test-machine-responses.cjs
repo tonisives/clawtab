@@ -192,3 +192,22 @@ test('an update that does not match the held list asks once for the full list', 
   assert.deepEqual([...paneIds(app)], ['%1:10']);
   app.stop();
 });
+
+test('a message update keeps the other messages and asks for the list when it does not match', async () => {
+  let app = await load();
+  let records = () => JSON.stringify(app.client.machineState().snapshots[machine].messages_changed.records);
+  let message = (id, status) => ({ id, status, response: null });
+  await app.reply(undefined, { type: 'messages_changed', hash: 'a', records: [message('1', 'pending'), message('2', 'pending'), message('3', 'pending')] });
+  await app.reply(undefined, { type: 'messages_updated', base: 'a', hash: 'b', ids: ['4', '3', '1'], records: [message('4', 'pending'), message('1', 'resolved')] });
+  let current = JSON.stringify([message('4', 'pending'), message('3', 'pending'), message('1', 'resolved')]);
+  assert.equal(records(), current);
+  await app.reply(undefined, { type: 'messages_updated', base: 'c', hash: 'd', ids: ['4'], records: [] });
+  assert.equal(records(), current);
+  let asked = () => app.sent.filter((value) => value.type?.startsWith('refresh_')).map((value) => [value.type, value.machine_id]);
+  assert.deepEqual(asked(), [['refresh_messages', machine]]);
+  await app.reply(undefined, { type: 'messages_updated', base: 'd', hash: 'e', ids: ['4'], records: [] });
+  assert.equal(asked().length, 1);
+  [...app.timers.values()].at(-1)();
+  assert.equal(asked().length, 2);
+  app.stop();
+});
