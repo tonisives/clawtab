@@ -90,7 +90,7 @@ export { AgentAlertCards } from "./components/AgentAlertCards";
 export { StatusBadge } from "./components/StatusBadge";
 export { QueryLabel } from "./components/QueryLabel";
 export { PaneOverviewModal } from "./components/PaneOverviewModal";
-export type { PaneOverviewActions, PaneOverviewData } from "./components/PaneOverviewModal";
+export type { PaneOverviewActions, PaneOverviewData, PaneOverviewMenuItem } from "./components/PaneOverviewModal";
 export { AgentActionFormModal } from "./components/AgentActionFormModal";
 export type { AgentActionFormModalProps } from "./components/AgentActionFormModal";
 export { JobCard } from "./components/JobCard";
