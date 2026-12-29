@@ -77,6 +77,9 @@ let PaneDetailsPage = () => {
   let { pane, actions } = useDetails();
   let started = pane.startedAt ? `${formatTime(pane.startedAt)} (${timeAgo(pane.startedAt)})` : "-";
   return <View style={styles.page}>
+    {!!actions?.menu?.length && <InsetList>
+      {actions.menu.map((item) => <InsetListRow key={item.title} title={item.title} onPress={item.onPress} />)}
+    </InsetList>}
     {pane.alert && <QueryCard title={agentAlertTitle(pane.alert)} query={pane.alert} />}
     <MachineTerminalControls paneId={pane.paneId} connectedOnly inset />
     {(actions?.onToggleAutoYes || actions?.onTogglePin) && <InsetList>

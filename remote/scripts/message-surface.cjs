@@ -51,6 +51,7 @@ button.auto-yes-button{width:100%;min-height:44px;padding:8px 16px;border-radius
 
 .native-chrome>.top{display:none}
 .native-chrome .footer-actions{display:none}
+.native-mobile.native-chrome>.card>.heading{display:none}
 .native-mobile .details-content{margin-top:8px;min-height:120px;max-height:none;flex:1 1 120px}
 .native-mobile .card,.native-mobile .message-content,.native-mobile .details-content,.native-mobile .log-output{min-width:0;max-width:100%;overflow-x:hidden}
 .native-mobile .logs{box-sizing:border-box;width:100%;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:16px;border:0;border-radius:0;background:#000000;padding:8px;margin:0}

@@ -25,7 +25,11 @@ export type PaneOverviewData = {
   lastQuery?: string | null;
 };
 
+export type PaneOverviewMenuItem = { title: string; onPress: () => void };
+
 export type PaneOverviewActions = {
+  /** Rows above the agent details in the native sheet. */
+  menu?: PaneOverviewMenuItem[];
   autoYesActive?: boolean;
   onToggleAutoYes?: () => void;
   isPinned?: boolean;
