@@ -36,7 +36,7 @@ export function MessageSurface(props: MessageSurfaceProps) {
   if (!source.current || source.current.document !== document) source.current = { document, value: { html: messageSurfaceInitialDocument(document, { ...props, snapshot: { ...props.snapshot, native_keyboard: nativeShellKeyboard, native_selection: nativeShellKeyboard } }) } };
   const view = useRef<WebView<object>>(null);
   const shellKeyboard = useRef<ComponentRef<typeof ShellKeyboardInput>>(null);
-  const keyboard = useMessageKeyboard(!props.popup);
+  const keyboard = useMessageKeyboard();
   const contentLayout = selectionLayout ?? {
     paddingBottom: chrome.reply && selectionText === null ? Math.max(keyboard.overlap, compactShell ? 0 : keyboard.safeAreaInsets.bottom) : keyboard.overlap,
     paddingLeft: keyboard.horizontalInsets.left, paddingRight: keyboard.horizontalInsets.right,
