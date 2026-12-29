@@ -147,7 +147,7 @@ impl RelayHandle {
         if let Some((sent, at)) = last.as_ref() {
             let interval = if !apns_questions.is_empty() {
                 QUESTION_PUSH_INTERVAL
-            } else if *sent == questions {
+            } else if same_text(sent, &questions) {
                 Duration::MAX
             } else {
                 QUESTION_TEXT_INTERVAL
@@ -173,6 +173,17 @@ impl RelayHandle {
     pub fn disconnect(&self) {
         self.shutdown.cancel();
     }
+}
+
+/// Claude blinks and recolours text while it waits. Only the words count.
+fn same_text(sent: &[ClaudeQuestion], current: &[ClaudeQuestion]) -> bool {
+    let words = |question: &ClaudeQuestion| {
+        crate::questions::strip_ansi(&question.context_lines)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    sent.iter().map(words).eq(current.iter().map(words))
 }
 
 /// The question ID covers the text, except for redraws such as a countdown.
