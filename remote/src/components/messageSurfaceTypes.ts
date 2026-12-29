@@ -7,6 +7,7 @@ export type SurfaceMessage = {
   gesture?: boolean;
   selection?: { start: number; end: number };
   id?: string;
+  index?: number;
   active?: boolean;
   height?: number;
   direction?: "up" | "down";

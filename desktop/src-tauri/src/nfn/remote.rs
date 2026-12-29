@@ -16,6 +16,13 @@ enum MediaCommand {
         offset: u64,
         length: u64,
     },
+    /// A file the agent mentioned, by its place in the message's list.
+    File {
+        id: String,
+        index: usize,
+        offset: u64,
+        length: u64,
+    },
 }
 
 pub async fn execute(value: Value) -> Result<Value, String> {
@@ -23,19 +30,32 @@ pub async fn execute(value: Value) -> Result<Value, String> {
         return crate::calls::execute(value);
     }
     let service = service().ok_or("Message service unavailable")?;
-    if value["op"] == "media" {
-        let MediaCommand::Media {
-            id,
-            index,
-            offset,
-            length,
-        } = serde_json::from_value(value).map_err(|error| error.to_string())?;
-        let record = service.execute(NfnCommand::Get { id }).await?;
+    if value["op"] == "media" || value["op"] == "file" {
+        let command: MediaCommand =
+            serde_json::from_value(value).map_err(|error| error.to_string())?;
+        let (MediaCommand::Media { id, .. } | MediaCommand::File { id, .. }) = &command;
+        let record = service.execute(NfnCommand::Get { id: id.clone() }).await?;
         let record: NfnRecord =
             serde_json::from_value(record).map_err(|error| error.to_string())?;
-        return tokio::task::spawn_blocking(move || media_range(&record, index, offset, length))
-            .await
-            .map_err(|error| error.to_string())?;
+        return tokio::task::spawn_blocking(move || match command {
+            MediaCommand::Media {
+                index,
+                offset,
+                length,
+                ..
+            } => media_range(&record, index, offset, length),
+            MediaCommand::File {
+                index,
+                offset,
+                length,
+                ..
+            } => {
+                check_chunk(length)?;
+                super::files::range(&record.request.data, index, offset, length)
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())?;
     }
     let command: NfnCommand = serde_json::from_value(value).map_err(|error| error.to_string())?;
     if !allowed(&command) {
@@ -75,15 +95,20 @@ fn allowed(command: &NfnCommand) -> bool {
     )
 }
 
+fn check_chunk(length: u64) -> Result<(), String> {
+    if length > MAX_CHUNK {
+        return Err("Attachment ranges are limited to 256 KiB".into());
+    }
+    Ok(())
+}
+
 fn media_range(
     record: &NfnRecord,
     index: usize,
     offset: u64,
     length: u64,
 ) -> Result<Value, String> {
-    if length > MAX_CHUNK {
-        return Err("Attachment ranges are limited to 256 KiB".into());
-    }
+    check_chunk(length)?;
     let media = record
         .request
         .media
@@ -92,18 +117,6 @@ fn media_range(
     let path = std::path::Path::new(&media.src);
     if !path.is_absolute() || !["image", "video"].contains(&media.kind.as_str()) {
         return Err("Attachment is not a local image or video".into());
-    }
-    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.is_file() {
-        return Err("Attachment is not a file".into());
-    }
-    let size = metadata.len();
-    if size > MAX_ATTACHMENT {
-        return Err("Remote attachments are limited to 128 MiB".into());
-    }
-    if offset > size {
-        return Err("Attachment range starts beyond the file".into());
     }
     let mime = match path
         .extension()
@@ -125,6 +138,27 @@ fn media_range(
     };
     if !mime.starts_with(&format!("{}/", media.kind)) {
         return Err("Attachment format does not match its kind".into());
+    }
+    file_range(path, mime, offset, length)
+}
+
+pub(super) fn file_range(
+    path: &std::path::Path,
+    mime: &str,
+    offset: u64,
+    length: u64,
+) -> Result<Value, String> {
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Attachment is not a file".into());
+    }
+    let size = metadata.len();
+    if size > MAX_ATTACHMENT {
+        return Err("Remote attachments are limited to 128 MiB".into());
+    }
+    if offset > size {
+        return Err("Attachment range starts beyond the file".into());
     }
     let count = length.min(size - offset) as usize;
     file.seek(SeekFrom::Start(offset))

@@ -5,6 +5,7 @@ import base64
 import functools
 import http.server
 import json
+import mimetypes
 from pathlib import Path
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -15,6 +16,7 @@ def main():
     parser.add_argument("--export", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--video", type=Path, required=True)
+    parser.add_argument("--file", type=Path, action="append", default=[], help="File listed on the message; repeat for more")
     parser.add_argument("--port", type=int, default=1944)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--duration", type=int, default=1200)
@@ -23,8 +25,12 @@ def main():
     if not (root / "index.html").is_file():
         parser.error("Use the web export returned by the shared build worker")
     bootstrap = Path(__file__).with_name("mobile-message-app-fixture.js").read_text()
+    listed = [{"name": path.name, "path": str(path.resolve()), "size": path.stat().st_size} for path in args.file]
+    bootstrap = f"window.messageAppFiles={json.dumps(listed)};" + bootstrap
     document = (root / "index.html").read_text().replace("<head>", "<head><script>" + bootstrap + "</script>", 1).encode()
     assets = [(args.image, "image/png"), (args.video, "video/mp4")]
+    types = {".md": "text/markdown", ".html": "text/html", ".pdf": "application/pdf"}
+    files = [(path, types.get(path.suffix) or mimetypes.guess_type(path)[0]) for path in args.file]
 
     class Handler(http.server.SimpleHTTPRequestHandler):
         def reply(self, body, mime):
@@ -37,9 +43,9 @@ def main():
 
         def do_GET(self):
             url = urlsplit(self.path)
-            if url.path.startswith("/__message_fixture/media/"):
+            if url.path.startswith(("/__message_fixture/media/", "/__message_fixture/file/")):
                 index = int(url.path.rsplit("/", 1)[1])
-                path, mime = assets[index]
+                path, mime = (files if "/file/" in url.path else assets)[index]
                 query = parse_qs(url.query)
                 offset = max(0, int(query.get("offset", ["0"])[0]))
                 length = min(256 * 1024, max(0, int(query.get("length", ["0"])[0])))

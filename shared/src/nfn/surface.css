@@ -435,6 +435,7 @@ button.session-locations{font-size:14px;line-height:20px;padding:4px 8px}
 .open-menu .menu-link, .open-menu a.menu-link { display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 8px 12px; }
 .open-menu .menu-link::after { content: none; }
 .open-menu .menu-link svg { width: 16px; height: 16px; flex: none; }
+.menu-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .segmented-control .open-session { display: flex; align-items: center; justify-content: center; gap: 8px; }
 .open-session .open-chevron { display: block; width: 16px; height: 16px; flex: none; }
 

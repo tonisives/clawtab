@@ -2,6 +2,7 @@
 mod alerts;
 mod card_handler;
 pub mod cli;
+mod files;
 pub mod native;
 pub mod remote;
 mod service;

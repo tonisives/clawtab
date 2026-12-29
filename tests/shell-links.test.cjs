@@ -34,3 +34,16 @@ test('BEL-terminated hyperlinks keep their labels and reset before plain text', 
 test('non-web terminal destinations render as plain text', () => {
   assert.equal(render('\x1b]8;;javascript:alert(1)\x07label\x1b]8;;\x07')[0].tag, 'span');
 });
+const plain = nodes => nodes.flatMap(n => n.children?.length ? n.children : [n]);
+test('plain addresses open without the punctuation around them', () => {
+  const nodes = plain(render('Preview (https://example.test/a_(b)), then http://localhost:3000/x.'));
+  assert.deepEqual(nodes.filter(n => n.tag === 'a').map(n => [n.text, n.href]), [
+    ['https://example.test/a_(b)', 'https://example.test/a_(b)'], ['http://localhost:3000/x', 'http://localhost:3000/x'],
+  ]);
+  assert.equal(nodes.map(n => n.text).join(''), 'Preview (https://example.test/a_(b)), then http://localhost:3000/x.');
+});
+test('an address that fills its row keeps the part on the next row', () => {
+  const first = 'See https://example.test/reports/2026-12', rest = '-30/index.html done';
+  assert.equal(plain(render(`${first}\n${rest}`)).find(n => n.tag === 'a').href, 'https://example.test/reports/2026-12-30/index.html');
+  assert.equal(plain(render(`https://example.test/a\nA much longer row of ordinary text`)).find(n => n.tag === 'a').href, 'https://example.test/a');
+});
