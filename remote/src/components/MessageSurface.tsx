@@ -59,7 +59,7 @@ export function MessageSurface(props: MessageSurfaceProps) {
   useEffect(() => {
     if (ready.current) send({ type: "mobile_visibility", active: focused });
   }, [focused, send]);
-  const action = useCallback((action: string) => {
+  const action = useCallback((action: string, id?: string) => {
     if (action === "reply_focus" && (selectingText.current || selectionGesture.current || !focusedRef.current)) return;
     if (action === "reply_focus" && nativeShellKeyboard) { shellKeyboard.current?.focus(); return; }
     if (action === "select_text") {
@@ -71,7 +71,7 @@ export function MessageSurface(props: MessageSurfaceProps) {
       return;
     }
     selectingText.current = false; setSelectionText(null);
-    send({ type: "mobile_action", action });
+    send({ type: "mobile_action", action, id });
   }, [send]);
   useEffect(() => {
     selectingText.current = false; setSelectionText(null);

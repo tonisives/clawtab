@@ -524,6 +524,59 @@ for (const variant of ["MessageSurface.web.tsx", "MessageSurface.tsx"]) {
   });
 }
 
+test("the message title bar holds the title, queries and one menu", () => {
+  const options = [], sent = [], confirmed = [];
+  const states = []; let cursor = 0;
+  const jsx = (type, props) => ({ type, props });
+  const process = { pane_id: "mac::%1", cwd: "/home/me/app", first_query: "Fix the login test", last_query: "Now run it again" };
+  const dependencies = {
+    react: { useLayoutEffect: effect => effect(), useEffect: () => {}, useCallback: value => value, useMemo: callback => callback(), useRef: current => ({ current }),
+      useState: value => { const index = cursor++; if (!(index in states)) states[index] = value; return [states[index], next => { states[index] = next; }]; } },
+    "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
+    "react-native": { Animated: { Value: class { interpolate(value) { return value; } }, View: "Animated.View" }, View: "View", Modal: "Modal", Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text",
+      StyleSheet: { create: value => value, absoluteFill: {} }, useWindowDimensions: () => ({ width: 402 }) },
+    "expo-router": { useNavigation: () => ({ setOptions: value => options.push(value) }) },
+    "@expo/vector-icons": { Ionicons: "Ionicons" },
+    "@clawtab/shared": { colors: {}, SegmentedControl: "SegmentedControl", compactPath: value => value },
+    "../demo/data": { DEMO_PROCESSES: [] },
+    "../lib/platform": { confirm: (title, text, accept) => { confirmed.push(title); accept(); } },
+    "../store/jobs": { useJobsStore: select => select({ detectedProcesses: [process] }) },
+    "./MessageAgentSheet": { MessageAgentSheet: "MessageAgentSheet" },
+  };
+  const source = ts.transpileModule(fs.readFileSync(path.resolve(base, "../components/NotificationChrome.tsx"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  const exports = {}; vm.runInNewContext(source, { exports, require: name => dependencies[name] });
+  const message = { id: "mac::one", title: "Fix login", detail: "app · 5m", pinned: false, pane: "mac::%1", can_ignore: true, agent_ignored: false, job_ignored: false };
+  const render = (extra = {}) => { cursor = 0; return exports.NotificationChrome({ enabled: true, bottom: 34, send: (...args) => sent.push(args),
+    state: { screen: "message", counter: "1 / 4", pending: 4, canNavigate: true, reply: false, message, ...extra } }); };
+  const nodes = tree => { const found = []; const visit = node => { if (Array.isArray(node)) node.forEach(visit); else if (node?.props) { if (typeof node.type === "function") { visit(node.type(node.props)); return; } found.push(node); visit(node.props.children); } }; visit(tree); return found; };
+  const text = tree => nodes(tree).filter(node => node.type === "Text").map(node => node.props.children);
+
+  assert.ok(!text(render()).includes("First query"), "the bar starts compact");
+  assert.deepEqual(text(options.at(-1).headerTitle()), ["Fix login", "app · 5m"], "the bar has two lines and no counter");
+  assert.ok(!nodes(options.at(-1).headerTitle()).some(node => /chevron/.test(node.props.name)), "the bar has no paging arrows");
+  options.at(-1).headerTitle().props.onAccessibilityAction({ nativeEvent: { actionName: "next" } });
+  assert.deepEqual(sent.at(-1), ["next"], "screen readers can still page between messages");
+
+  options.at(-1).headerTitle().props.onPress();
+  const expanded = text(render());
+  assert.ok(expanded.includes("Fix the login test") && expanded.includes("Now run it again"), "tapping the title shows both queries");
+  assert.ok(!text(render({ message: { ...message, id: "mac::two" } })).includes("First query"), "the next message starts compact");
+  render(); options.at(-1).headerTitle().props.onPress();
+  assert.ok(!text(render()).includes("First query"), "tapping again collapses the bar");
+
+  options.at(-1).headerLeft().props.onPress();
+  const sheet = nodes(render()).find(node => node.type === "MessageAgentSheet");
+  assert.equal(sheet.props.paneId, "mac::%1");
+  assert.deepEqual(Array.from(sheet.props.menu, item => item.title), ["Pending notifications (4)", "Tasks", "Ignore agent", "Dismiss notification"]);
+  sheet.props.menu[2].onPress();
+  assert.deepEqual([confirmed, sent.at(-1)], [["Ignore agent?"], ["ignore_agent", "mac::one"]]);
+  assert.ok(!nodes(render()).some(node => node.type === "MessageAgentSheet"), "choosing a row closes the sheet");
+  sheet.props.menu[3].onPress();
+  assert.deepEqual(sent.at(-1), ["dismiss", "mac::one"], "a menu action names the message it was opened for");
+});
+
 test("reply keeps native navigation and lays the shared keyboard controls in flow", () => {
   const options = [], sent = [];
   let dismissed = 0;
@@ -531,10 +584,12 @@ test("reply keeps native navigation and lays the shared keyboard controls in flo
   const dependencies = {
     react: { useLayoutEffect: effect => effect(), useState: value => [value, () => {}], useCallback: value => value, useEffect: () => {}, useMemo: callback => callback(), useRef: current => ({ current }) },
     "react/jsx-runtime": { jsx, jsxs: jsx },
-    "react-native": { Animated: { Value: class { interpolate(value) { return value; } }, View: "Animated.View" }, View: "View", Modal: "Modal", Pressable: "Pressable", Text: "Text", TouchableOpacity: "TouchableOpacity", StyleSheet: { create: value => value } },
+    "react-native": { Animated: { Value: class { interpolate(value) { return value; } }, View: "Animated.View" }, View: "View", Modal: "Modal", Pressable: "Pressable", Text: "Text", TouchableOpacity: "TouchableOpacity", StyleSheet: { create: value => value }, useWindowDimensions: () => ({ width: 402 }) },
     "expo-router": { useNavigation: () => ({ setOptions: value => options.push(value) }), useRouter: () => ({}) },
     "@expo/vector-icons": { Ionicons: "Ionicons" },
-    "@clawtab/shared": { colors: {}, SegmentedControl: "SegmentedControl" },
+    "@clawtab/shared": { colors: {}, SegmentedControl: "SegmentedControl", compactPath: value => value ?? "" },
+    "../demo/data": { DEMO_PROCESSES: [] }, "../lib/platform": {}, "./MessageAgentSheet": {},
+    "../store/jobs": { useJobsStore: select => select({ detectedProcesses: [] }) },
     "../theme/spacing": { radius: { sm: 4 } },
     "./TerminalPasteButton": { TerminalPasteButton: "TerminalPasteButton" },
   };

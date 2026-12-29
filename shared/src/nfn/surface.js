@@ -296,7 +296,7 @@
     const unit = [[604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]].find(([seconds]) => age >= seconds);
     node.textContent = unit ? `${Math.floor(age / unit[0])}${unit[1]}` : "jn";
   }
-  setInterval(() => host.querySelectorAll(".message-timestamp").forEach(updateTimestamp), 30000);
+  setInterval(() => { host.querySelectorAll(".message-timestamp").forEach(updateTimestamp); syncMobileChrome(); }, 30000);
   function iconButton(label, path, action, className = "") {
     const control = button("", action, `utility icon-button ${className}`);
     control.setAttribute("aria-label", label); control.title = label;
@@ -420,12 +420,24 @@
       captureMobileShell(id).catch(() => {}).finally(() => { mobilePreloads--; preloadMobileShells(); });
     }
   }
+  // The native title bar replaces the card heading and its options menu.
+  function mobileMessage(record) {
+    const source = record.request.source || {};
+    const heading = hasAgent(record) && !Array.isArray(record.request.data?.sections) ? sourceHeading(record) : { title: record.request.title };
+    return { id: record.id, title: heading.title, pinned: Boolean(record.pinned),
+      detail: [heading.group, card?.querySelector(".heading .message-timestamp")?.textContent, card?._status.textContent].filter(Boolean).join(" · "),
+      pane: source.pane_id, cwd: source.cwd, model: source.model, window: source.window_name,
+      can_ignore: Boolean(agentKey(record)),
+      agent_ignored: ignoredAgents.some(item => agentKey({ machine_id: item.machine_id, request: { source: item.source } }) === agentKey(record)),
+      job: source.job_id, job_ignored: ignoredJobs.includes(source.job_id) };
+  }
   function syncMobileChrome() {
     if (!mobileHost()) return;
     const items = navigationCards(), index = items.findIndex(record => record.id === current);
     const state = { screen: todosOpen ? "tasks" : settingsOpen ? "settings" : queue ? "list" : current ? "message" : "list",
       counter: current && index >= 0 ? (index + 1) + " / " + (items.length + unseenPending) : pendingCount() + " pending",
-      canNavigate: Boolean(current && items.length > 1), reply: shellReply, arrival: mobileArrival };
+      pending: pendingCount(), canNavigate: Boolean(current && items.length > 1), reply: shellReply, arrival: mobileArrival,
+      message: current && records.has(current) && !queue && !settingsOpen && !todosOpen ? mobileMessage(records.get(current)) : null };
     const signature = JSON.stringify(state);
     if (signature !== lastMobileChrome) { lastMobileChrome = signature; native({ native: "chrome", ...state }); }
   }
@@ -3013,6 +3025,13 @@
       }
       else if (value.action === "open") card?.querySelector(".open-session")?.click();
       else if (value.action === "got_it") card?.querySelector(".acknowledge,[data-action-id=acknowledge]")?.click();
+      else if (records.has(value.id)) {
+        const record = records.get(value.id), job = record.request.source?.job_id;
+        if (value.action === "dismiss") performAction(record.id, { op: "dismiss", id: record.id });
+        else if (value.action === "ignore_agent") setAgentIgnored(record, true);
+        else if (value.action === "unignore_agent") setAgentIgnored(record, false);
+        else if (value.action === "toggle_job_success" && job) setJobSuccessIgnored(job, !ignoredJobs.includes(job), record);
+      }
       return;
     }
     if (value.type === "resize_pointer") {
