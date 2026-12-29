@@ -105,7 +105,7 @@ test("returning from details clears stale selection and outer scroll without rep
   assert.ok(resets.every(([x, y]) => x === 0 && y === 0));
 });
 
-function nativeKeyboard({ bottomAnchored = true, current } = {}) {
+function nativeKeyboard({ sheetHeight, current } = {}) {
   const ts = require("../desktop/node_modules/typescript");
   const events = {}, cleanups = [], values = [], refs = [], animations = [], exports = {};
   const safeArea = {};
@@ -116,13 +116,14 @@ function nativeKeyboard({ bottomAnchored = true, current } = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const subscribe = (name, callback) => { events[name] = callback; return { remove() { delete events[name]; } }; };
-  vm.runInNewContext(source, { exports, require: name => name === "../lib/remainingSafeArea" ? safeArea : name === "react" ? {
+  vm.runInNewContext(source, { exports, require: name => name === "../lib/remainingSafeArea" ? safeArea : name === "../lib/sheetHeight" ? { SheetHeight: {} } : name === "react" ? {
+    useContext: () => sheetHeight,
     useRef: current => { const ref = { current }; refs.push(ref); return ref; },
     useState: value => [value, next => values.push(next)], useCallback: callback => callback,
     useEffect: effect => cleanups.push(effect()),
   } : name === "react-native-safe-area-context" ? { useSafeAreaInsets: () => ({ left: 40, right: 0, bottom: 34 }) } : { useWindowDimensions: () => ({ width: 390, height: 844 }), Platform: { OS: "ios" }, Dimensions: { get: () => ({ height: 844 }) },
     Keyboard: { addListener: subscribe, isVisible: () => false, metrics: () => current, scheduleLayoutAnimation: event => animations.push(event) }, AppState: { addEventListener: subscribe } } });
-  const hook = exports.useMessageKeyboard(bottomAnchored);
+  const hook = exports.useMessageKeyboard();
   const frame = (name, screenY, height) => {
     const event = { endCoordinates: { screenY, height }, duration: 250, easing: "keyboard" };
     events[name](event); return event;
@@ -131,7 +132,7 @@ function nativeKeyboard({ bottomAnchored = true, current } = {}) {
 }
 
 test("popup keyboard resize uses host overlap and clears stale offsets on hide/background", () => {
-  const { hook, frame, events, values, cleanup } = nativeKeyboard({ bottomAnchored: false });
+  const { hook, frame, events, values, cleanup } = nativeKeyboard();
   let bottom = 844, hostX = 0;
   hook.host.current = { measureInWindow: callback => callback(hostX, 100, 390 - hostX, bottom - 100) };
   hook.onLayout();
@@ -148,7 +149,7 @@ test("popup keyboard resize uses host overlap and clears stale offsets on hide/b
 });
 
 test("modal reply lifts controls on keyboard show even with a sheet-local origin or delayed measurement", () => {
-  const { hook, frame, events, values, animations, cleanup } = nativeKeyboard();
+  const { hook, frame, events, values, animations, cleanup } = nativeKeyboard({ sheetHeight: 450 });
   let measure;
   hook.host.current = { measureInWindow: callback => { measure = callback; } };
   const show = frame("keyboardWillShow", 500, 344);
@@ -161,6 +162,40 @@ test("modal reply lifts controls on keyboard show even with a sheet-local origin
   const hide = { duration: 250, easing: "keyboard" };
   events.keyboardWillHide(hide); assert.equal(values.at(-1), 0); assert.equal(animations.at(-1), hide);
   measure(0, 0, 390, 450); assert.equal(values.filter(value => typeof value === "number").at(-1), 0, "late measurement cannot restore a dismissed keyboard");
+  cleanup();
+});
+
+for (const [screen, sheetHeight] of [["full screen", undefined], ["sheet", 785]]) {
+  test(`${screen}: the toolbar stays on the keyboard when answer buttons appear and disappear below the shell`, () => {
+    const { hook, frame, values, cleanup } = nativeKeyboard({ sheetHeight });
+    const screenHeight = sheetHeight ?? 844, buttons = 160;
+    let height = screenHeight - 100;
+    hook.host.current = { measureInWindow: callback => callback(0, 100, 390, height) };
+    const toolbarBottom = () => 100 + height - values.at(-1);
+    hook.onLayout();
+    frame("keyboardWillShow", 500, 344); assert.equal(toolbarBottom(), screenHeight - 344);
+    height -= buttons; hook.onLayout();
+    assert.equal(toolbarBottom(), screenHeight - 344, "the buttons are behind the keyboard and leave no gap");
+    frame("keyboardWillChangeFrame", 544, 300); assert.equal(toolbarBottom(), screenHeight - 300);
+    height += buttons; hook.onLayout(); assert.equal(toolbarBottom(), screenHeight - 300);
+    cleanup();
+  });
+}
+
+test("a shell already moved above the keyboard by its screen is not lifted again", () => {
+  const { hook, frame, values, cleanup } = nativeKeyboard();
+  let height = 500;
+  hook.host.current = { measureInWindow: callback => callback(0, 100, 390, height) };
+  hook.onLayout(); frame("keyboardWillShow", 500, 344);
+  height = 156; hook.onLayout(); assert.equal(values.at(-1), 0);
+  cleanup();
+});
+
+test("the last keyboard frame wins over a taller one reported while it was opening", () => {
+  const { frame, values, cleanup } = nativeKeyboard();
+  frame("keyboardWillShow", 456, 388); frame("keyboardWillChangeFrame", 500, 344);
+  frame("keyboardDidShow", 456, 388); frame("keyboardDidChangeFrame", 500, 344);
+  assert.equal(values.at(-1), 344);
   cleanup();
 });
 

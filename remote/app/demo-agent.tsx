@@ -19,7 +19,7 @@ let DemoAgentScreen = () => {
   let terminal = useRef<XtermLogHandle | null>(null)
   let input = useRef<ComponentRef<typeof TextInput> | null>(null)
   let [draft, setDraft] = useState("")
-  let keyboard = useMessageKeyboard(false)
+  let keyboard = useMessageKeyboard()
   let process = kind === "process" ? DEMO_PROCESSES.find((item) => item.pane_id === id) : undefined
   let job = kind === "job" ? DEMO_JOBS.find((item) => item.slug === id) : undefined
   let title = process?.display_name ?? job?.display_name ?? job?.name ?? "Sample agent"
