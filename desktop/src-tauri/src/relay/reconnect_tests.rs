@@ -156,6 +156,9 @@ fn open_questions_are_sent_once_until_they_change() {
     wait(&handle, super::QUESTION_TEXT_INTERVAL);
     handle.send_questions(vec![question("a", "blocks in 9:59")], vec![]);
     assert!(next(&mut rx).is_null());
+    let blinking = question("a", "\u{1b}[2mblocks\u{1b}[0m  in 9:59");
+    handle.send_questions(vec![blinking], vec![]);
+    assert!(next(&mut rx).is_null());
 
     handle.send_questions(vec![question("b", "blocks in 9:59")], vec![]);
     assert_eq!(next(&mut rx)["questions"][0]["question_id"], "b");
