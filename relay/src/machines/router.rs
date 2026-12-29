@@ -1,5 +1,5 @@
 use crate::AppState;
-use clawtab_protocol::apply_process_changes;
+use clawtab_protocol::{apply_message_changes, apply_process_changes};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -18,6 +18,8 @@ pub struct Client {
     pub managed_sessions: bool,
     /// Accepts updates that carry only the agents that changed.
     pub process_updates: bool,
+    /// Accepts updates that carry only the messages that changed.
+    pub message_updates: bool,
     pub cancel: std::sync::Arc<tokio::sync::Notify>,
     pub transfers_only: bool,
     pub user: Uuid,
@@ -108,23 +110,31 @@ impl MachineHub {
             .get(&(machine, pane.into()))
             .is_some_and(|l| l.client == client && l.renewed.elapsed() < Duration::from_secs(30))
     }
-    fn expand_processes(&self, machine: Uuid, text: String) -> Option<(String, Option<Value>)> {
-        if !text.contains("\"detected_processes_changed\"") {
+    fn expand_changes(&self, machine: Uuid, text: String) -> Option<(String, Option<Value>)> {
+        if !text.contains("\"detected_processes_changed\"")
+            && !text.contains("\"messages_updated\"")
+        {
             return Some((text, None));
         }
         let changes = serde_json::from_str::<Value>(&text).unwrap_or_default();
-        if changes["type"] != "detected_processes_changed" {
-            return Some((text, None));
-        }
+        let (list, resend) = match changes["type"].as_str() {
+            Some("detected_processes_changed") => ("detected_processes", "resend_processes"),
+            Some("messages_updated") => ("messages_changed", "resend_messages"),
+            _ => return Some((text, None)),
+        };
         let full = self
             .snapshots
-            .get(&(machine, "detected_processes".into()))
-            .and_then(|current| apply_process_changes(current, &changes));
+            .get(&(machine, list.into()))
+            .and_then(|current| {
+                if list == "messages_changed" {
+                    apply_message_changes(current, &changes)
+                } else {
+                    apply_process_changes(current, &changes)
+                }
+            });
         if full.is_none() {
             if let Some(host) = self.hosts.get(&machine) {
-                let _ = host
-                    .tx
-                    .try_send(json!({"type":"resend_processes"}).to_string());
+                let _ = host.tx.try_send(json!({"type":resend}).to_string());
             }
         }
         full.map(|full| (full.to_string(), Some(changes)))
@@ -209,15 +219,15 @@ fn route_peer(hub: &MachineHub, machine: Uuid, connection: Uuid, message: &mut V
     destination.tx.try_send(message.to_string()).is_ok()
 }
 
-/// Rebuild the full agent list when a host sent only the agents that changed.
+/// Rebuild the full list when a host sent only the agents or messages that changed.
 /// Returns the full message and the original update, or None after asking the
 /// host for the full list because the update does not follow the stored one.
-pub async fn expand_processes(
+pub async fn expand_changes(
     state: &AppState,
     machine: Uuid,
     text: String,
 ) -> Option<(String, Option<Value>)> {
-    state.machines.read().await.expand_processes(machine, text)
+    state.machines.read().await.expand_changes(machine, text)
 }
 
 /// `changes` is the update that `text` was rebuilt from, for clients that accept it.
@@ -417,7 +427,14 @@ pub async fn host_event(
             .clients
             .iter()
             .filter(|(_, c)| !c.transfers_only)
-            .map(|(id, c)| (*id, c.user, c.process_updates))
+            .map(|(id, c)| {
+                let updates = if kind == "messages_changed" {
+                    c.message_updates
+                } else {
+                    c.process_updates
+                };
+                (*id, c.user, updates)
+            })
             .collect::<Vec<_>>();
         (owner, clients, pending)
     };
@@ -455,7 +472,7 @@ pub async fn host_event(
     {
         return;
     }
-    for (client, user, process_updates) in clients {
+    for (client, user, updates) in clients {
         let Ok(grant) = super::access(state, user, machine).await else {
             continue;
         };
@@ -509,12 +526,7 @@ pub async fn host_event(
                     visible.then(|| message.clone())
                 })
             }
-            None => Some(
-                changes
-                    .filter(|_| process_updates)
-                    .unwrap_or(&message)
-                    .clone(),
-            ),
+            None => Some(changes.filter(|_| updates).unwrap_or(&message).clone()),
         };
         let Some(payload) = payload else {
             continue;
@@ -604,7 +616,7 @@ mod tests {
                 "pane_ids":["%1","%3"],"processes":[{"pane_id":"%1","title":"new"},{"pane_id":"%3"}]})
         };
         let (full, changes) = hub
-            .expand_processes(machine, update("a").to_string())
+            .expand_changes(machine, update("a").to_string())
             .unwrap_or_default();
         assert_eq!(
             serde_json::from_str::<Value>(&full).unwrap_or_default(),
@@ -615,7 +627,7 @@ mod tests {
         assert!(host_rx.try_recv().is_err());
 
         assert_eq!(
-            hub.expand_processes(machine, update("missed").to_string()),
+            hub.expand_changes(machine, update("missed").to_string()),
             None
         );
         assert_eq!(
@@ -624,8 +636,47 @@ mod tests {
         );
         let other = r#"{"type":"log_chunk","content":"\"detected_processes_changed\""}"#;
         assert_eq!(
-            hub.expand_processes(machine, other.into()),
+            hub.expand_changes(machine, other.into()),
             Some((other.into(), None))
+        );
+    }
+    #[test]
+    fn message_update_is_expanded_or_the_host_is_asked_for_the_full_list() {
+        let mut hub = MachineHub::default();
+        let machine = Uuid::new_v4();
+        let (tx, mut host_rx) = mpsc::channel(4);
+        hub.register(
+            machine,
+            Host {
+                connection: Uuid::new_v4(),
+                owner: Uuid::new_v4(),
+                tx,
+            },
+        );
+        hub.snapshots.insert(
+            (machine, "messages_changed".into()),
+            json!({"type":"messages_changed","hash":"a","records":[{"id":"1"},{"id":"2"}]}),
+        );
+        let update = |base: &str| {
+            json!({"type":"messages_updated","base":base,"hash":"b",
+                "ids":["3","1"],"records":[{"id":"3"}]})
+        };
+        let (full, changes) = hub
+            .expand_changes(machine, update("a").to_string())
+            .unwrap_or_default();
+        assert_eq!(
+            serde_json::from_str::<Value>(&full).unwrap_or_default(),
+            json!({"type":"messages_changed","hash":"b","records":[{"id":"3"},{"id":"1"}]})
+        );
+        assert_eq!(changes, Some(update("a")));
+
+        assert_eq!(
+            hub.expand_changes(machine, update("missed").to_string()),
+            None
+        );
+        assert_eq!(
+            host_rx.try_recv().unwrap_or_default(),
+            r#"{"type":"resend_messages"}"#
         );
     }
     #[test]

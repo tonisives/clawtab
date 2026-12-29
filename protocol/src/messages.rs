@@ -435,6 +435,16 @@ pub enum DesktopMessage {
     },
     MessagesChanged {
         records: Vec<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+    },
+    /// What changed since the list with hash `base`. `ids` is the complete new
+    /// list in order. Sent only to relays that accept it.
+    MessagesUpdated {
+        base: String,
+        hash: String,
+        ids: Vec<serde_json::Value>,
+        records: Vec<serde_json::Value>,
     },
     MessageNotification {
         record: serde_json::Value,
@@ -542,6 +552,9 @@ pub enum ServerMessage {
         /// The relay accepts `detected_processes_changed`.
         #[serde(default)]
         process_updates: bool,
+        /// The relay accepts `messages_updated`.
+        #[serde(default)]
+        message_updates: bool,
     },
     Error {
         #[serde(skip_serializing_if = "Option::is_none")]
