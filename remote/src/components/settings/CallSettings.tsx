@@ -4,6 +4,13 @@ import { disableCalls, enableCalls, useCalls } from "../../lib/calls"
 import { colors } from "../../theme/colors"
 import { SettingsGroup, SettingsPage, styles } from "./SettingsPage"
 
+// What CallSpeech.swift downloads.
+let MODELS = [
+  { use: "Speech to text", name: "Cohere Transcribe 2.0 Nano", size: "455 MB" },
+  { use: "Voice", name: "Kokoro 82M", size: "95 MB" },
+  { use: "Speech detection", name: "Silero VAD", size: "1 MB" },
+]
+
 export let CallSettings = () => {
   let { enabled, progress } = useCalls((state) => state.setup)
   let [busy, setBusy] = useState(false)
@@ -36,6 +43,19 @@ export let CallSettings = () => {
         </View>
       </SettingsGroup>
       {error && <Text style={[styles.usageDescription, { color: colors.danger }]}>{error}</Text>}
+    </View>
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>Models</Text>
+      <SettingsGroup>
+        {MODELS.map(({ use, name, size }) => <View key={use} style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.rowTitle}>{use}</Text>
+            <Text style={styles.rowDetail}>{name}</Text>
+          </View>
+          <Text style={styles.rowDetail}>{size}</Text>
+        </View>)}
+      </SettingsGroup>
+      <Text style={styles.usageDescription}>Open models, downloaded once from Hugging Face. Your voice stays on this phone. Only the text of what you say is sent.</Text>
     </View>
   </SettingsPage>
 }
