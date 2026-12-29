@@ -23,6 +23,10 @@ let loadDemo = (entry, params = {}, os = 'ios', progress = {}) => {
     '@clawtab/shared': { JobListView: 'JobListView', XtermLog: 'XtermLog', JobKindIcon: 'JobKindIcon', kindForProcess: (process) => process.provider, colors: {} },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
     '../hooks/useResponsive': { useResponsive: () => ({ isSplitView: true }) },
+    '../src/hooks/useResponsive': { useResponsive: () => ({ isIosPhoneLandscape: false }) },
+    './NotificationsMenuButton': { NotificationsMenuButton: 'NotificationsMenuButton' },
+    './settings/RelaySubscription': { RelaySubscription: 'RelaySubscription' },
+    '../store/auth': { useAuthStore: (selector) => selector({ isAuthenticated: false, ...progress }) },
     './DemoJobList': { DemoJobList: 'DemoJobList' },
     './DemoAgentPane': { DemoAgentPane: 'DemoAgentPane' },
     './DemoOverview': { DemoOverview: 'DemoOverview' },
@@ -196,7 +200,7 @@ test('demo requires Relay before machine setup and keeps advanced options collap
   assert.ok(!labels.includes('Host your own relay'));
   press('Advanced setup');
   nodes = all(demo.render({ onConnect: () => { connected = true; } }));
-  press('Set up Relay');
+  press('Subscribe to Relay');
   assert.equal(connected, true);
   assert.equal(demo.writes.length, 0);
   press('Connect your own relay');
