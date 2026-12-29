@@ -112,7 +112,7 @@ fn only_changed_agents_are_sent_once_the_relay_accepts_them() {
     assert_eq!(next(&mut rx)["type"], "detected_processes");
     assert_ne!(first, second);
 
-    handle.accept_process_updates();
+    handle.accept_updates(true, false);
     let third = handle.send_processes(agents(3));
     let update = next(&mut rx);
     assert_eq!(update["type"], "detected_processes_changed");
@@ -128,6 +128,38 @@ fn only_changed_agents_are_sent_once_the_relay_accepts_them() {
     assert_eq!(full["type"], "detected_processes");
     assert_eq!(full["hash"], third);
     assert_eq!(full["processes"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn only_changed_messages_are_sent_once_the_relay_accepts_them() {
+    let message = |id: &str, status: &str| serde_json::json!({"id": id, "status": status});
+    let (handle, mut rx) = connection();
+    let first = vec![message("a", "pending"), message("b", "pending")];
+    handle.send_messages(first.clone());
+    let sent = next(&mut rx);
+    assert_eq!(sent["type"], "messages_changed");
+    handle.send_messages(first.clone());
+    assert!(next(&mut rx).is_null());
+
+    // A relay without support keeps getting the full list.
+    let second = vec![message("a", "delivering"), message("b", "pending")];
+    handle.send_messages(second);
+    let sent = next(&mut rx);
+    assert_eq!(sent["type"], "messages_changed");
+
+    handle.accept_updates(false, true);
+    handle.send_messages(first.clone());
+    let update = next(&mut rx);
+    assert_eq!(update["type"], "messages_updated");
+    assert_eq!(update["base"], sent["hash"]);
+    assert_eq!(update["ids"], serde_json::json!(["a", "b"]));
+    assert_eq!(update["records"], serde_json::json!([first[0]]));
+
+    handle.resend_messages();
+    let full = next(&mut rx);
+    assert_eq!(full["type"], "messages_changed");
+    assert_eq!(full["hash"], update["hash"]);
+    assert_eq!(full["records"], serde_json::json!(first));
 }
 
 fn question(id: &str, text: &str) -> clawtab_protocol::ClaudeQuestion {

@@ -31,13 +31,16 @@ pub async fn handle_incoming(
     // Sent by the relay itself, which has no signing identity.
     if matches!(
         incoming["type"].as_str(),
-        Some("welcome" | "resend_processes")
+        Some("welcome" | "resend_processes" | "resend_messages")
     ) {
         if let Some(handle) = ctx.relay.lock().as_ref() {
-            if incoming["type"] == "resend_processes" {
-                handle.resend_processes();
-            } else if incoming["process_updates"] == true {
-                handle.accept_process_updates();
+            match incoming["type"].as_str() {
+                Some("resend_processes") => handle.resend_processes(),
+                Some("resend_messages") => handle.resend_messages(),
+                _ => handle.accept_updates(
+                    incoming["process_updates"] == true,
+                    incoming["message_updates"] == true,
+                ),
             }
         }
         return None;

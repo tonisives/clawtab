@@ -42,6 +42,10 @@ pub struct RelayHandle {
     last_processes: Mutex<Option<(String, Vec<DetectedProcess>)>>,
     /// The relay accepts updates that carry only the agents that changed.
     process_updates: AtomicBool,
+    /// Message list last sent on this connection, with its hash.
+    last_messages: Mutex<Option<(String, Vec<serde_json::Value>)>>,
+    /// The relay accepts updates that carry only the messages that changed.
+    message_updates: AtomicBool,
     /// Open questions last sent on this connection, and when.
     last_questions: Mutex<Option<(Vec<ClaudeQuestion>, Instant)>>,
 }
@@ -59,6 +63,8 @@ impl RelayHandle {
             last_activity: Mutex::default(),
             last_processes: Mutex::default(),
             process_updates: AtomicBool::new(false),
+            last_messages: Mutex::default(),
+            message_updates: AtomicBool::new(false),
             last_questions: Mutex::default(),
         }
     }
@@ -102,7 +108,7 @@ impl RelayHandle {
     /// Send the agents that changed since the last list on this connection, or
     /// the full list when the relay has none. Returns the hash of the list.
     pub fn send_processes(&self, processes: Vec<DetectedProcess>) -> String {
-        let hash = clawtab_protocol::process_list_hash(&processes);
+        let hash = clawtab_protocol::list_hash(&processes);
         let mut last = self.last_processes.lock();
         match last.as_ref() {
             Some((base, _)) if *base == hash => return hash,
@@ -124,14 +130,46 @@ impl RelayHandle {
         }
     }
 
-    pub fn accept_process_updates(&self) {
-        self.process_updates.store(true, Ordering::Relaxed);
+    pub fn accept_updates(&self, processes: bool, messages: bool) {
+        self.process_updates.store(processes, Ordering::Relaxed);
+        self.message_updates.store(messages, Ordering::Relaxed);
     }
 
     fn send_process_list(&self, hash: &str, processes: &[DetectedProcess]) {
         self.send_message(&DesktopMessage::DetectedProcesses {
             id: "daemon_process_snapshot".to_string(),
             processes: processes.to_vec(),
+            hash: Some(hash.to_string()),
+        });
+    }
+
+    /// Send the messages that changed since the last list on this connection,
+    /// or the full list when the relay has none.
+    pub fn send_messages(&self, records: Vec<serde_json::Value>) {
+        let hash = clawtab_protocol::list_hash(&records);
+        let mut last = self.last_messages.lock();
+        match last.as_ref() {
+            Some((base, _)) if *base == hash => return,
+            Some((base, previous)) if self.message_updates.load(Ordering::Relaxed) => {
+                self.send_message(&clawtab_protocol::message_changes(
+                    base, previous, &hash, &records,
+                ));
+            }
+            _ => self.send_message_list(&hash, &records),
+        }
+        *last = Some((hash, records));
+    }
+
+    /// Send the last list in full, after the relay could not apply an update.
+    pub fn resend_messages(&self) {
+        if let Some((hash, records)) = self.last_messages.lock().as_ref() {
+            self.send_message_list(hash, records);
+        }
+    }
+
+    fn send_message_list(&self, hash: &str, records: &[serde_json::Value]) {
+        self.send_message(&DesktopMessage::MessagesChanged {
+            records: records.to_vec(),
             hash: Some(hash.to_string()),
         });
     }

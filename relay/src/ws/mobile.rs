@@ -129,6 +129,7 @@ fn send_welcome(tx: &mpsc::Sender<String>, connection_id: Uuid) {
         connection_id: connection_id.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
         process_updates: false,
+        message_updates: false,
     }) {
         let _ = tx.try_send(json);
     }

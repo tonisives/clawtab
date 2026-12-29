@@ -72,6 +72,22 @@ let run = async () => {
   hostA.send({ type: 'claude_questions', questions: [{ pane_id: '%1', question_id: 'question-one', matched_group: 'shared' }] });
   request = await command(clients[0], a.device_id, { type: 'answer_question', pane_id: '%1', execution_id: 'execution-a', question_id: 'question-one', answer: '2' });
   assert.equal((await request.reply()).type, 'machine_error', 'question could be answered twice after stale snapshot');
+  // Clients that accept updates get only the changed messages, others the full list.
+  assert.equal((await hostA.next((v) => v.type === 'welcome')).message_updates, true);
+  let messages = async (client, type) => (await client.next((v) => v.machine_id === a.device_id && v.message?.type === type)).message;
+  hostA.send({ type: 'messages_changed', hash: 'a', records: [{ id: '1', response: null }, { id: '2' }] });
+  await messages(clients[0], 'messages_changed');
+  let updating = await connect(`/v2/ws?token=${owner.access_token}&message_updates=1`);
+  await messages(updating, 'messages_changed');
+  let change = { type: 'messages_updated', base: 'a', hash: 'b', ids: ['3', '1'], records: [{ id: '3' }] };
+  let list = { type: 'messages_changed', hash: 'b', records: [{ id: '3' }, { id: '1', response: null }] };
+  hostA.send(change);
+  assert.deepEqual(await messages(updating, 'messages_updated'), change);
+  assert.deepEqual(await messages(clients[0], 'messages_changed'), list);
+  updating.send({ type: 'refresh_messages', machine_id: a.device_id });
+  assert.deepEqual(await messages(updating, 'messages_changed'), list, 'full list was not sent on request');
+  hostA.send({ ...change, base: 'missed', hash: 'c' });
+  await hostA.next((v) => v.type === 'resend_messages');
   let guestClient = await connect(`/v2/ws?token=${guest.access_token}`);
   assert.equal((await guestClient.next((v) => v.type === 'machines')).machines.length, 0, 'new machines inherited sharing');
   await api(`/machines/${a.device_id}/grants`, owner.access_token, { share_id: share.id });
@@ -86,6 +102,6 @@ let run = async () => {
   await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error('revoked guest remained connected')), 5000))]);
   let freshGuest = await connect(`/v2/ws?token=${guest.access_token}`);
   assert.equal((await freshGuest.next((v) => v.type === 'machines')).machines.length, 0);
-  console.log('PASS: machine routing, private hosts, requester replies, terminal controller, stale execution, and live access revocation');
+  console.log('PASS: machine routing, private hosts, message updates, requester replies, terminal controller, stale execution, and live access revocation');
 };
 run().catch((error) => { console.error(error.message); process.exitCode = 1; }).finally(() => sockets.forEach((ws) => ws.close()));

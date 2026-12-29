@@ -95,7 +95,7 @@ async fn drive_session(
                 return;
             }
             let Some((text, changes)) =
-                crate::machines::expand_processes(&state, device_id, text).await
+                crate::machines::expand_changes(&state, device_id, text).await
             else {
                 return;
             };
@@ -182,6 +182,7 @@ fn send_welcome(tx: &mpsc::Sender<String>, device_id: Uuid) {
         connection_id: device_id.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
         process_updates: true,
+        message_updates: true,
     }) {
         let _ = tx.try_send(json);
     }
@@ -196,7 +197,7 @@ async fn handle_message(state: &AppState, user_id: Uuid, device_id: Uuid, text: 
     let guests = get_shared_guests(&state.pool, user_id, device_id).await;
 
     match &msg {
-        DesktopMessage::MessagesChanged { .. } => {}
+        DesktopMessage::MessagesChanged { .. } | DesktopMessage::MessagesUpdated { .. } => {}
         DesktopMessage::MessageNotification { record } => {
             let state = state.clone();
             let record = record.clone();

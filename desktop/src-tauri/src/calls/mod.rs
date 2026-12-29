@@ -443,6 +443,25 @@ mod tests {
         assert!(replied.is_some_and(|time| time < Duration::from_secs(8)));
         let told = told.unwrap();
         assert!(told.contains("merg") && told.contains("night"), "{told}");
+        // Thinks before saying the rest.
+        for (turn, text, finished) in [
+            (3, "Well...", false),
+            (4, "I'm...", false),
+            (5, "And there's one more thing, I think we should", false),
+            (6, "tell the team when it's done.", true),
+            (7, "Yes.", true),
+        ] {
+            let asked = say(turn, text);
+            let mut said = false;
+            while let Some(event) = heard.recv().await {
+                println!("{} ms: {event}", asked.elapsed().as_millis());
+                said |= event["event"] == "say";
+                if event["event"] == "done" {
+                    break;
+                }
+            }
+            assert_eq!(said, finished, "{text}");
+        }
         input.send(Input::End).unwrap();
         assert_eq!(call.await.unwrap(), Ok(()));
     }

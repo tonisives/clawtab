@@ -15,6 +15,7 @@ pub struct Auth {
     channel: Option<String>,
     managed_sessions: Option<String>,
     process_updates: Option<String>,
+    message_updates: Option<String>,
 }
 pub async fn connect(
     State(state): State<AppState>,
@@ -27,25 +28,11 @@ pub async fn connect(
     }
     Ok(ws
         .max_message_size(2 * 1024 * 1024)
-        .on_upgrade(move |socket| {
-            run(
-                state,
-                socket,
-                claims.sub,
-                auth.channel.as_deref() == Some("transfer"),
-                auth.managed_sessions.as_deref() == Some("1"),
-                auth.process_updates.as_deref() == Some("1"),
-            )
-        }))
+        .on_upgrade(move |socket| run(state, socket, claims.sub, auth)))
 }
-async fn run(
-    state: AppState,
-    socket: WebSocket,
-    user: Uuid,
-    transfers_only: bool,
-    managed_sessions: bool,
-    process_updates: bool,
-) {
+async fn run(state: AppState, socket: WebSocket, user: Uuid, auth: Auth) {
+    let transfers_only = auth.channel.as_deref() == Some("transfer");
+    let managed_sessions = auth.managed_sessions.as_deref() == Some("1");
     let client = Uuid::new_v4();
     let (tx, rx) = mpsc::channel(512);
     let cancel = std::sync::Arc::new(tokio::sync::Notify::new());
@@ -64,7 +51,8 @@ async fn run(
                 transfers_only,
                 managed_sessions,
                 // Other clients get a filtered list, which updates do not describe.
-                process_updates: process_updates && managed_sessions,
+                process_updates: auth.process_updates.as_deref() == Some("1") && managed_sessions,
+                message_updates: auth.message_updates.as_deref() == Some("1"),
                 cancel: cancel.clone(),
             },
         );
@@ -129,12 +117,17 @@ async fn handle(state: &AppState, user: Uuid, client: Uuid, text: &str) -> Resul
         refresh(state, user, client, false).await;
         return Ok(());
     }
-    if value["type"] == "refresh_processes" {
+    let list = match value["type"].as_str() {
+        Some("refresh_processes") => Some("detected_processes"),
+        Some("refresh_messages") => Some("messages_changed"),
+        _ => None,
+    };
+    if let Some(list) = list {
         let machine = value["machine_id"]
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .ok_or_else(|| AppError::BadRequest("invalid machine ID".into()))?;
-        let key = (machine, "detected_processes".to_owned());
+        let key = (machine, list.to_owned());
         let snapshot = state.machines.read().await.snapshots.get(&key).cloned();
         if let Some(snapshot) = snapshot {
             replay_snapshot(state, user, client, machine, &snapshot).await;

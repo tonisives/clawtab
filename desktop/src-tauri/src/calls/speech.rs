@@ -4,6 +4,8 @@ use crate::nfn::{NfnRequest, NfnSource};
 
 /// The voice starts a line with this to give the agent a message. It is not read aloud.
 const TELL: &str = "TELL:";
+/// The whole reply when the owner is still thinking, so the call stays quiet.
+const WAIT: &str = "WAIT";
 
 /// A name that can be said. Paths can't.
 pub fn agent_name(source: &NfnSource) -> String {
@@ -50,6 +52,10 @@ pub fn instructions(request: &NfnRequest, recent: &str) -> String {
 Your words are read aloud. Use plain spoken sentences: no markdown, lists, code, links or symbols, and say names of \
 files and commands the way people do. Answer in one or two short sentences. Make the first one short. What they say \
 comes from speech recognition, so read a misheard word as the term it sounds like, and ignore filler words.
+
+They pause to think, and you get what they said so far. If it is only a filler word or breaks off in the middle, like \
+\"Well...\" or \"I'm...\", reply with just {WAIT}. That is not read aloud, and you hear the rest next. Never fill a pause \
+with things like \"take your time\" or \"I'm listening\". A short answer like \"yes\" or \"the second one\" is finished.
 
 <agent> has the agent's recent conversation and what is on its screen. Say only what it supports. If they ask for \
 something it does not cover, say you will have to check and pass the question on.
@@ -132,7 +138,7 @@ impl Sentences {
 
 fn say(text: &str) -> Option<Piece> {
     let text = text.trim();
-    (!text.is_empty()).then(|| Piece::Say(text.into()))
+    (!text.is_empty() && text.trim_end_matches('.') != WAIT).then(|| Piece::Say(text.into()))
 }
 
 /// Where the first sentence ends: after a line, or after its mark once something follows it. "2.5" and a mark
@@ -196,6 +202,13 @@ mod tests {
             [Piece::Say("Sure.".into()), Piece::Tell("Merge it.".into())]
         );
         assert_eq!(cut(&["TELL:  "]), []);
+    }
+
+    #[test]
+    fn nothing_is_said_while_the_owner_is_thinking() {
+        assert_eq!(cut(&["WA", "IT"]), []);
+        assert_eq!(cut(&["WAIT."]), []);
+        assert_eq!(cut(&["Wait for CI."]), [Piece::Say("Wait for CI.".into())]);
     }
 
     #[test]
