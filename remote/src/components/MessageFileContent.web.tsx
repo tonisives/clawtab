@@ -6,7 +6,7 @@ type Props = { file: MessageFile; document: string | null; onError: (message: st
 export const saveLabel = "Download file";
 export const saveIcon = "download-outline" as const;
 
-const fileUrl = (file: MessageFile) => URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.mime }));
+const fileUrl = (file: MessageFile) => URL.createObjectURL(new Blob([file.bytes], { type: file.mime }));
 
 export async function saveMessageFile(file: MessageFile) {
   const link = window.document.createElement("a");
@@ -26,5 +26,8 @@ export function MessageFileContent({ file, document }: Props) {
   // Without same-origin access a page cannot reach the signed-in session.
   if (document !== null) return <iframe title={file.name} style={style} srcDoc={document}
     sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" />;
+  if (navigator.pdfViewerEnabled === false) return <p style={{ margin: "auto", padding: 24, color: "#98989d", font: "14px system-ui", textAlign: "center" }}>
+    This browser cannot show PDFs. Download the file to read it.
+  </p>;
   return url ? <iframe title={file.name} style={style} src={url} /> : null;
 }

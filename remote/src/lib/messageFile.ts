@@ -1,7 +1,7 @@
 import { Buffer } from "buffer";
 import markdownDocument from "./messageMarkdownDocument.generated";
 
-export type MessageFile = { name: string; mime: string; bytes: Uint8Array };
+export type MessageFile = { name: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
 type Command = (command: Record<string, unknown>) => Promise<any>;
 
 const CHUNK = 256 * 1024;
@@ -30,7 +30,7 @@ export async function downloadMessageFile(command: Command, file: { id: string; 
 
 const escapeHtml = (text: string) => text.replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]!);
 const page = (body: string) => `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{margin:0;background:#161616;color:#e4e4e4}img{display:block;max-width:100%;margin:auto}pre{margin:0;padding:16px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body>${body}</body></html>`;
+<style>:root{color-scheme:dark}body{margin:0;background:#161616;color:#e4e4e4}img{display:block;max-width:100%;margin:auto}pre{margin:0;padding:16px;font:13px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body>${body}</body></html>`;
 
 /** The page that shows a file, or null when the platform has its own viewer for it. */
 export function messageFileDocument({ mime, bytes }: MessageFile): string | null {

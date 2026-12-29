@@ -112,12 +112,12 @@ function markdownDocument(root = path.resolve(__dirname, "../../shared/src/nfn")
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <style>
-body{margin:0 auto;max-width:760px;padding:16px;background:#161616;color:#e4e4e4;font:16px/1.55 -apple-system,system-ui,sans-serif;overflow-wrap:anywhere}
+:root{color-scheme:dark}body{margin:0 auto;max-width:760px;padding:16px;background:#161616;color:#e4e4e4;font:16px/1.55 -apple-system,system-ui,sans-serif;overflow-wrap:anywhere}
 h1,h2,h3,h4{line-height:1.25;margin:1.4em 0 .5em}h1{font-size:26px}h2{font-size:21px}h3{font-size:18px}body>:first-child{margin-top:0}
 a{color:#aeb8ed}code{font:14px ui-monospace,Menlo,monospace;background:#272727;border-radius:4px;padding:1px 4px}
 pre{overflow-x:auto;background:#000;border-radius:6px;padding:12px}pre code{background:none;padding:0;overflow-wrap:normal}
 table{display:block;overflow-x:auto;border-collapse:collapse;overflow-wrap:normal}th,td{border:1px solid #38383a;padding:6px 10px;text-align:left}
-blockquote{margin:1em 0;padding-left:14px;border-left:2px solid #38383a;color:#98989d}hr{border:0;border-top:1px solid #38383a}
+blockquote{margin:1em 0;padding-left:16px;color:#98989d}hr{border:0;border-top:1px solid #38383a}
 </style></head><body><script type="application/json" id="source">/* FILE_TEXT */</script><script>
 ${["vendor/marked.js", "vendor/purify.js", "markdown.js"].map(read).join("\n")}
 window.nfnMarkdown(document.body, JSON.parse(document.getElementById("source").textContent), href => {

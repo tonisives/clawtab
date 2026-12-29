@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { colors } from "@clawtab/shared";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { downloadMessageFile, messageFileDocument, type MessageFile } from "../lib/messageFile";
 import { MessageFileContent, saveIcon, saveLabel, saveMessageFile } from "./MessageFileContent";
 
@@ -15,6 +15,8 @@ type Props = {
 };
 
 export function MessageFileViewer({ file, command, onClose }: Props) {
+  // A provider inside a web modal measures the slide animation as an inset.
+  const insets = useSafeAreaInsets();
   const [loaded, setLoaded] = useState<MessageFile | null>(null);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -32,27 +34,25 @@ export function MessageFileViewer({ file, command, onClose }: Props) {
     if (loaded) saveMessageFile(loaded).catch(failure => setError(failure instanceof Error ? failure.message : String(failure)));
   };
   return <Modal visible animationType="slide" onRequestClose={onClose}>
-    <SafeAreaProvider>
-      <SafeAreaView style={styles.screen}>
-        <View style={styles.header}>
-          <Pressable onPress={onClose} style={styles.button} accessibilityRole="button" accessibilityLabel="Close file">
-            <Ionicons name="close" size={24} color={colors.text} />
-          </Pressable>
-          <Text style={styles.name} numberOfLines={1} ellipsizeMode="middle">{file.name}</Text>
-          <Pressable onPress={save} disabled={!loaded} style={[styles.button, !loaded && styles.disabled]} accessibilityRole="button" accessibilityLabel={saveLabel}>
-            <Ionicons name={saveIcon} size={22} color={colors.text} />
-          </Pressable>
-        </View>
-        {error ? <View style={styles.center}>
-          <Text style={styles.status}>{error}</Text>
-          <Pressable onPress={() => setAttempt(value => value + 1)} style={styles.retry} accessibilityRole="button"><Text style={styles.retryText}>Try again</Text></Pressable>
-        </View> : loaded ? <MessageFileContent file={loaded} document={document} onError={setError} />
-          : <View style={styles.center} accessibilityLiveRegion="polite">
-            <ActivityIndicator color={colors.textMuted} />
-            <Text style={styles.status}>{Math.round(progress * 100)}%</Text>
-          </View>}
-      </SafeAreaView>
-    </SafeAreaProvider>
+    <View style={[styles.screen, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]}>
+      <View style={styles.header}>
+        <Pressable onPress={onClose} style={styles.button} accessibilityRole="button" accessibilityLabel="Close file">
+          <Ionicons name="close" size={24} color={colors.text} />
+        </Pressable>
+        <Text style={styles.name} numberOfLines={1} ellipsizeMode="middle">{file.name}</Text>
+        <Pressable onPress={save} disabled={!loaded} style={[styles.button, !loaded && styles.disabled]} accessibilityRole="button" accessibilityLabel={saveLabel}>
+          <Ionicons name={saveIcon} size={22} color={colors.text} />
+        </Pressable>
+      </View>
+      {error ? <View style={styles.center}>
+        <Text style={styles.status}>{error}</Text>
+        <Pressable onPress={() => setAttempt(value => value + 1)} style={styles.retry} accessibilityRole="button"><Text style={styles.retryText}>Try again</Text></Pressable>
+      </View> : loaded ? <MessageFileContent file={loaded} document={document} onError={setError} />
+        : <View style={styles.center} accessibilityLiveRegion="polite">
+          <ActivityIndicator color={colors.textMuted} />
+          <Text style={styles.status}>{Math.round(progress * 100)}%</Text>
+        </View>}
+    </View>
   </Modal>;
 }
 

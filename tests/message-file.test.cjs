@@ -8,11 +8,11 @@ const { markdownDocument } = require('../remote/scripts/message-surface.cjs');
 const source = ts.transpileModule(fs.readFileSync(require.resolve('../remote/src/lib/messageFile.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
 }).outputText;
-const exports = {};
-vm.runInNewContext(source, { exports, Uint8Array, require: name => ({
+const loaded = {};
+vm.runInNewContext(source, { exports: loaded, Uint8Array, require: name => ({
   buffer: { Buffer }, './messageMarkdownDocument.generated': { __esModule: true, default: markdownDocument() },
 })[name] });
-const { downloadMessageFile, messageFileDocument } = exports;
+const { downloadMessageFile, messageFileDocument } = loaded;
 const file = { id: 'host::1', index: 2, name: 'preview.html' };
 const host = (bytes, mime, calls = []) => async command => {
   calls.push(command);
@@ -21,12 +21,12 @@ const host = (bytes, mime, calls = []) => async command => {
 
 test('a file arrives in pieces and keeps its text', async () => {
   const bytes = Buffer.from('é'.repeat(200 * 1024)), calls = [], progress = [];
-  const loaded = await downloadMessageFile(host(bytes, 'text/html', calls), file, value => progress.push(value), () => false);
+  const page = await downloadMessageFile(host(bytes, 'text/html', calls), file, value => progress.push(value), () => false);
   assert.deepEqual(calls.map(call => [call.op, call.id, call.index, call.offset, call.length]), [
     ['file', 'host::1', 2, 0, 0], ['file', 'host::1', 2, 0, 262144], ['file', 'host::1', 2, 262144, 147456],
   ]);
   assert.equal(progress.at(-1), 1);
-  assert.equal(messageFileDocument(loaded), bytes.toString());
+  assert.equal(messageFileDocument(page), bytes.toString());
 });
 
 test('closing the viewer stops the download and a changed file is refused', async () => {
