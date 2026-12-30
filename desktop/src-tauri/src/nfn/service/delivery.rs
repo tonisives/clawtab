@@ -54,6 +54,38 @@ fn mobile_due(settings: &NfnSettings, platform: &PlatformState, record: &NfnReco
             || !cfg!(target_os = "macos"))
 }
 
+/// Without input for this long, an open pane no longer counts as being read.
+/// Fixed, so a longer `idle_seconds` cannot hide replies from someone who left.
+const READING_SECONDS: u64 = 60;
+
+/// Finished-agent messages whose pane is on screen and that no phone has yet.
+fn seen_completions(records: &[NfnRecord], viewed: &HashSet<String>) -> Vec<String> {
+    records
+        .iter()
+        .filter(|record| {
+            awaiting_idle_delivery(record)
+                && record
+                    .request
+                    .source
+                    .pane_id
+                    .as_ref()
+                    .is_some_and(|pane| viewed.contains(pane))
+        })
+        .map(|record| record.id.clone())
+        .collect()
+}
+
+fn awaiting_idle_delivery(record: &NfnRecord) -> bool {
+    record.pending()
+        && record.request.data["event"] == "agent_finished"
+        && !record.deliveries.contains_key("mobile")
+        && !record
+            .request
+            .channels
+            .iter()
+            .any(|channel| channel == "mobile")
+}
+
 fn retryable(record: &NfnRecord, channel: &str) -> bool {
     record.deliveries.get(channel).is_none_or(|delivery| {
         matches!(delivery.status.as_str(), "failed" | "queued" | "sending")
@@ -62,6 +94,30 @@ fn retryable(record: &NfnRecord, channel: &str) -> bool {
 }
 
 impl Service {
+    /// Runs tmux, so call it off the async threads.
+    pub(super) fn viewed_completions(&self, records: &[NfnRecord]) -> Vec<String> {
+        if self.platform.lock().idle_seconds >= READING_SECONDS
+            || !records.iter().any(awaiting_idle_delivery)
+        {
+            return Vec::new();
+        }
+        seen_completions(records, &self.viewed_panes())
+    }
+
+    /// The user has read these at the computer, so going idle must not push them.
+    pub(super) fn skip_mobile(&self, ids: &[String]) {
+        let delivery = MessageDelivery {
+            status: "seen".into(),
+            updated_at: now(),
+            ..Default::default()
+        };
+        for id in ids {
+            if let Err(error) = self.store.save_delivery(id, "mobile", &delivery) {
+                log::warn!("[nfn] Could not mark message as seen: {error}");
+            }
+        }
+    }
+
     pub fn publish_messages(&self, handle: &crate::relay::RelayHandle) {
         let mut records = self.store.pending_page(0).unwrap_or_default();
         for record in self.store.list(0).unwrap_or_default() {
@@ -341,6 +397,59 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn completions_read_at_the_computer_stay_off_the_phone() {
+        let mut record = NfnRecord {
+            id: "one".into(),
+            request: NfnRequest {
+                title: "Finished".into(),
+                data: json!({"event":"agent_finished"}),
+                source: NfnSource {
+                    pane_id: Some("%88".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            status: "pending".into(),
+            response: None,
+            created_at: 0,
+            updated_at: 0,
+            read_at: None,
+            dismissed_at: None,
+            ignored: false,
+            error: None,
+            question_id: None,
+            deliveries: Default::default(),
+        };
+        let seen = |record: &NfnRecord, pane: &str| {
+            !seen_completions(std::slice::from_ref(record), &HashSet::from([pane.into()]))
+                .is_empty()
+        };
+        assert!(seen(&record, "%88"));
+        assert!(!seen(&record, "%1"));
+
+        // Questions still need an answer after they have been seen.
+        record.request.data = json!({});
+        assert!(!seen(&record, "%88"));
+        record.request.data = json!({"event":"agent_finished"});
+        record.request.channels = vec!["desktop".into(), "mobile".into()];
+        assert!(!seen(&record, "%88"));
+        record.request.channels.clear();
+
+        assert!(retryable(&record, "mobile"));
+        record.deliveries.insert(
+            "mobile".into(),
+            MessageDelivery {
+                status: "seen".into(),
+                updated_at: now() - 3_600_000,
+                ..Default::default()
+            },
+        );
+        assert!(!retryable(&record, "mobile"));
+        assert!(!seen(&record, "%88"));
+    }
+
     #[test]
     fn idle_delivery_keeps_the_same_request_and_stops_after_resolution_or_dismissal() {
         let mut record = NfnRecord {

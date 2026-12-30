@@ -111,7 +111,7 @@ Reply fields keep normal text editing. Keyboard hints appear only while the bar 
 
 ## Continue from your phone
 
-Web Remote and iOS share the message queue and replies. By default, a still-pending message goes to mobile after 60 seconds without keyboard or mouse activity, or when the Mac locks or its screen sleeps. Messages arriving while the Mac is already idle go to mobile immediately. Answering or dismissing a message stops escalation.
+Web Remote and iOS share the message queue and replies. By default, a still-pending message goes to mobile after 60 seconds without keyboard or mouse activity, or when the Mac locks or its screen sleeps. Messages arriving while the Mac is already idle go to mobile immediately. Answering or dismissing a message stops escalation, and so does having a finished agent's pane on screen while you use the Mac. Raise **Idle time before mobile delivery** in notification settings if you often read for longer than a minute.
 
 Immediate mobile delivery is available with `--channel mobile`; Telegram delivery uses `--channel telegram`. These channels use your configured Remote account and Telegram chats. Web Remote is deployed separately, and native mobile changes require their corresponding app update.
 

@@ -189,8 +189,9 @@ impl Service {
             let records = self.store.pending().unwrap_or_default();
             let check_identity = ticks.is_multiple_of(10);
             let service = self.clone();
-            let (invalid_sources, completion_sources) = tokio::task::spawn_blocking(move || {
+            let (invalid, completion_sources, seen) = tokio::task::spawn_blocking(move || {
                 service.refresh_pane_focus();
+                let seen = service.viewed_completions(&records);
                 let mut invalid =
                     closed_pending_sources(&records, || pane_ids(crate::tmux::panes::recent()));
                 if !invalid.is_empty() {
@@ -220,11 +221,12 @@ impl Service {
                         }
                     }
                 }
-                (invalid, sources)
+                (invalid, sources, seen)
             })
             .await
             .unwrap_or_default();
             let _guard = self.mutation.lock().await;
+            self.skip_mobile(&seen);
             match self.store.activate_due(now()) {
                 Ok(records) => {
                     for record in records {
@@ -243,7 +245,7 @@ impl Service {
                 .then_some(&current);
             if let Ok(records) = self.store.pending() {
                 for mut record in records {
-                    let invalid_source = invalid_sources.contains(&record.id);
+                    let invalid_source = invalid.contains(&record.id);
                     let labels_changed = record
                         .request
                         .source
@@ -586,22 +588,27 @@ impl Service {
     }
 
     pub fn is_viewed(&self, pane_id: &str) -> bool {
+        self.viewed_panes().contains(pane_id)
+    }
+
+    /// Panes on screen in the frontmost app while the user is active.
+    fn viewed_panes(&self) -> HashSet<String> {
         let platform = self.platform.lock().clone();
-        if !platform.user_active {
-            return false;
-        }
-        if self.viewed.lock().iter().any(|(window, (pane, at))| {
-            pane.as_deref() == Some(pane_id)
-                && now() - at < 35000
-                && window.split(':').next().and_then(|pid| pid.parse().ok())
-                    == platform.frontmost_pid
-        }) {
-            return true;
-        }
-        if let Some(pid) = platform.frontmost_pid {
-            return terminal_pane_viewed(pane_id, pid);
-        }
-        false
+        let Some(frontmost) = platform.frontmost_pid.filter(|_| platform.user_active) else {
+            return HashSet::new();
+        };
+        let mut panes: HashSet<String> = self
+            .viewed
+            .lock()
+            .iter()
+            .filter(|(window, (_, at))| {
+                now() - at < 35000
+                    && window.split(':').next().and_then(|pid| pid.parse().ok()) == Some(frontmost)
+            })
+            .filter_map(|(_, (pane, _))| pane.clone())
+            .collect();
+        panes.extend(terminal_viewed_pane(frontmost));
+        panes
     }
 
     pub async fn execute(&self, command: NfnCommand) -> Result<Value, String> {
@@ -4306,29 +4313,20 @@ fn terminal_app_pid(mut pid: u32) -> Option<u32> {
     None
 }
 
-fn terminal_pane_viewed(pane: &str, frontmost: u32) -> bool {
-    if crate::managed::is_managed(pane) {
-        return false;
-    }
-    let Ok(clients) = tmux(&[
-        "list-clients",
-        "-F",
-        "#{client_activity}|#{client_pid}|#{pane_id}",
-    ]) else {
-        return false;
-    };
-    let candidates: Vec<_> = clients
+/// The active tmux pane in the frontmost terminal, unless its windows show
+/// different panes.
+fn terminal_viewed_pane(frontmost: u32) -> Option<String> {
+    let clients = tmux(&["list-clients", "-F", "#{client_pid}|#{pane_id}"]).ok()?;
+    let mut panes = clients
         .lines()
         .filter_map(|line| {
-            let parts: Vec<_> = line.split('|').collect();
-            if parts.len() != 3 {
-                return None;
-            }
-            Some((parts[1].parse::<u32>().ok()?, parts[2]))
+            let (pid, pane) = line.split_once('|')?;
+            Some((pid.parse::<u32>().ok()?, pane))
         })
         .filter(|(pid, _)| terminal_app_pid(*pid) == Some(frontmost))
-        .collect();
-    !candidates.is_empty() && candidates.iter().all(|(_, active)| *active == pane)
+        .map(|(_, pane)| pane);
+    let first = panes.next()?;
+    panes.all(|pane| pane == first).then(|| first.to_string())
 }
 
 fn message_pane_focused(pane: &MessagePane, frontmost: u32) -> bool {
