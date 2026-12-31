@@ -26,13 +26,13 @@ PANE_ID="$1"
 # it controls. Each tmux call delays the menu, so ask for everything at once.
 query_pane() {
     tmux display-message -t "$1" -p \
-        '#{?pane_id,#{pane_id},-} #{?@clawtab-control-for,#{@clawtab-control-for},-} #{?@clawtab-menu-size,#{@clawtab-menu-size},95} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{pane_current_path}' \
+        '#{?pane_id,#{pane_id},-} #{?@clawtab-control-for,#{@clawtab-control-for},-} #{?@clawtab-menu-size,#{@clawtab-menu-size},95} #{pane_left} #{pane_top} #{pane_width} #{pane_height} #{window_zoomed_flag} #{pane_current_path}' \
         \; list-panes -a -F '#{pane_id} #{@clawtab-control-for}' 2>/dev/null
 }
 
 read_pane_state() {
     PANE_STATE=$(query_pane "$PANE_ID")
-    read -r FOUND_PANE OWNER_PANE MENU_SIZE PANE_X PANE_Y PANE_WIDTH PANE_HEIGHT PANE_PATH \
+    read -r FOUND_PANE OWNER_PANE MENU_SIZE PANE_X PANE_Y PANE_WIDTH PANE_HEIGHT WINDOW_ZOOMED PANE_PATH \
         <<< "${PANE_STATE%%$'\n'*}"
 }
 
@@ -72,9 +72,13 @@ CONTROL_HEIGHT=$((PANE_HEIGHT * MENU_SIZE / 100))
 CONTROL_X=$((PANE_X + (PANE_WIDTH - CONTROL_WIDTH) / 2))
 CONTROL_Y=$((PANE_Y + (PANE_HEIGHT - CONTROL_HEIGHT) / 2))
 
+# A new pane ends zoom, unless it is always on top.
+ON_TOP=()
+[ "$WINDOW_ZOOMED" = 1 ] && ON_TOP=(-A)
+
 # The new pane becomes current for the chained commands. Tag it right away so a
 # second invocation closes it even while its TUI is still starting.
-NEW_PANE=$(tmux new-pane -t "$PANE_ID" -c "$PANE_PATH" \
+NEW_PANE=$(tmux new-pane ${ON_TOP[@]+"${ON_TOP[@]}"} -t "$PANE_ID" -c "$PANE_PATH" \
     -x "$CONTROL_WIDTH" -y "$CONTROL_HEIGHT" \
     -X "$CONTROL_X" -Y "$CONTROL_Y" \
     -P -F '#{pane_id}' "$CONTROL_COMMAND" \
