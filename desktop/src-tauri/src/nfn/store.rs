@@ -41,6 +41,7 @@ impl Store {
                 id TEXT PRIMARY KEY, status TEXT NOT NULL, dedupe TEXT, record TEXT NOT NULL,
                 created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS nfn_status ON notifications(status, created_at);
+            CREATE INDEX IF NOT EXISTS nfn_created ON notifications(created_at DESC, id) WHERE status != 'scheduled';
             CREATE INDEX IF NOT EXISTS nfn_scheduled_due ON notifications(json_extract(record,'$.request.deliver_at')) WHERE status='scheduled';
             CREATE UNIQUE INDEX IF NOT EXISTS nfn_active_dedupe ON notifications(dedupe)
                 WHERE status IN ('pending', 'delivering') AND dedupe IS NOT NULL;
@@ -1155,6 +1156,20 @@ mod tests {
         let before = restarted.clone();
         restarted.agent_started_at = Some(20);
         assert!(!before.same_agent(&restarted));
+    }
+
+    #[test]
+    fn listing_messages_reads_the_index_instead_of_sorting_the_table() {
+        let store = Store::from_connection(Connection::open_in_memory().unwrap()).unwrap();
+        let conn = store.conn.lock();
+        let plan: String = conn
+            .query_row(
+                "EXPLAIN QUERY PLAN SELECT record FROM notifications WHERE status != 'scheduled' ORDER BY created_at DESC, id LIMIT 50",
+                [],
+                |row| row.get("detail"),
+            )
+            .unwrap();
+        assert!(plan.contains("USING INDEX nfn_created"), "{plan}");
     }
 
     #[test]
